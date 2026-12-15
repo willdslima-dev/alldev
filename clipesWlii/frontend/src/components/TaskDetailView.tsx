@@ -22,6 +22,9 @@ import {
   deleteClip,
   fetchTask,
   formatSeconds,
+  isBackendOnline,
+  openTaskProgressStream,
+  resolveApiUrl,
   restyleAllTaskClips,
   retryTask,
 } from '../api';
@@ -69,28 +72,22 @@ export function TaskDetailView({ taskId, templates, fonts, onBack }: Props) {
       })
       .catch(() => {});
 
-    const es = new EventSource(`/api/tasks/${taskId}/events`);
-    es.onmessage = (ev) => {
-      try {
-        const data = JSON.parse(ev.data);
-        if (data?.task && !closed) {
-          setTask((prev) => ({
-            ...prev,
-            ...data.task,
-            transcript_lines: data.task.transcript_lines ?? prev?.transcript_lines,
-            source_video_url: data.task.source_video_url ?? prev?.source_video_url,
-          }));
-          if (data.task.status === 'completed') {
-            fetchTask(taskId).then((full) => !closed && setTask(full));
-          }
+    const stopStream = openTaskProgressStream(taskId, (incoming) => {
+      if (!closed) {
+        setTask((prev) => ({
+          ...prev,
+          ...incoming,
+          transcript_lines: incoming.transcript_lines ?? prev?.transcript_lines,
+          source_video_url: incoming.source_video_url ?? prev?.source_video_url,
+        }));
+        if (incoming.status === 'completed') {
+          fetchTask(taskId).then((full) => !closed && setTask(full));
         }
-      } catch {
-        // ignore
       }
-    };
+    });
     return () => {
       closed = true;
-      es.close();
+      stopStream();
     };
   }, [taskId]);
 
@@ -168,9 +165,9 @@ export function TaskDetailView({ taskId, templates, fonts, onBack }: Props) {
           Voltar aos Projetos
         </button>
 
-        {clips.length > 0 && (
+        {clips.length > 0 && isBackendOnline() && (
           <a
-            href={`/api/tasks/${task.id}/zip`}
+            href={resolveApiUrl(`/api/tasks/${task.id}/zip`)}
             className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-zinc-950 shadow-lg shadow-emerald-500/20 hover:bg-emerald-400"
           >
             <Archive className="h-4 w-4" />

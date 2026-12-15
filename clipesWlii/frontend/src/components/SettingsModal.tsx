@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Cpu,
   Download,
+  Globe,
   KeyRound,
   Loader2,
   Mic,
@@ -10,7 +11,14 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { pullOllamaModel, startOllama, updateSettings } from '../api';
+import {
+  fetchHealth,
+  getConfiguredApiBase,
+  pullOllamaModel,
+  setConfiguredApiBase,
+  startOllama,
+  updateSettings,
+} from '../api';
 import type { AppSettings, OllamaStatus } from '../types';
 
 interface Props {
@@ -22,6 +30,7 @@ interface Props {
 
 export function SettingsModal({ settings, ollama, onClose, onSaved }: Props) {
   const [form, setForm] = useState<AppSettings>({ ...settings });
+  const [apiUrl, setApiUrl] = useState<string>(getConfiguredApiBase());
   const [ollamaState, setOllamaState] = useState<OllamaStatus>(ollama);
   const [saving, setSaving] = useState(false);
   const [pulling, setPulling] = useState(false);
@@ -32,6 +41,8 @@ export function SettingsModal({ settings, ollama, onClose, onSaved }: Props) {
     setSaving(true);
     setStatusMsg(null);
     try {
+      setConfiguredApiBase(apiUrl);
+      await fetchHealth();
       const res = await updateSettings(form);
       setOllamaState(res.ollama);
       onSaved(res.settings, res.ollama);
@@ -95,6 +106,24 @@ export function SettingsModal({ settings, ollama, onClose, onSaved }: Props) {
         </div>
 
         <div className="space-y-6 p-6">
+          {/* Conexão GitHub Pages / Servidor Local */}
+          <section className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 space-y-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-emerald-400">
+              <Globe className="h-4 w-4" />
+              <span>Conexão do Servidor (GitHub Pages ↔ Motor Turbo)</span>
+            </div>
+            <p className="text-xs text-zinc-400">
+              No GitHub Pages, o ClipesWill tenta conectar automaticamente ao seu Mac (<code>http://127.0.0.1:8000</code>) ou a qualquer URL de túnel/API (Cloudflare Tunnel, ngrok, Render). Sem servidor, o upload de vídeos roda 100% no próprio navegador!
+            </p>
+            <input
+              type="text"
+              placeholder="Ex: http://127.0.0.1:8000 ou https://seu-tunel.trycloudflare.com"
+              value={apiUrl}
+              onChange={(e) => setApiUrl(e.target.value)}
+              className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
+            />
+          </section>
+
           {/* Transcrição */}
           <section className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 space-y-4">
             <div className="flex items-center gap-2 text-sm font-semibold text-emerald-400">

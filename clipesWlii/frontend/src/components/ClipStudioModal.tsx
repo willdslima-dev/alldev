@@ -13,7 +13,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { fetchClipLayoutPlan, rerenderClip } from '../api';
+import { fetchClipLayoutPlan, rerenderClip, resolveClipSourceFrameUrl } from '../api';
 import type {
   CaptionTemplate,
   ClipItem,
@@ -509,7 +509,7 @@ export function ClipStudioModal({
                         className="relative mx-auto aspect-video w-full max-w-xl cursor-crosshair overflow-hidden rounded-xl border border-zinc-700 bg-black select-none"
                       >
                         <img
-                          src={`/api/clips/${clip.id}/source-frame`}
+                          src={resolveClipSourceFrameUrl(clip.id)}
                           alt="Quadro original 16:9"
                           className="h-full w-full object-cover"
                           draggable={false}

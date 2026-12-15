@@ -46,6 +46,7 @@ export default function App() {
     models: [],
     base_url: 'http://localhost:11434',
   });
+  const [backendOnline, setBackendOnline] = useState<boolean>(true);
   const [showSettings, setShowSettings] = useState(false);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
 
@@ -75,13 +76,17 @@ export default function App() {
 
   async function refreshAll() {
     try {
-      const [healthRes, tplRes, tasksRes] = await Promise.all([
-        fetchHealth(),
+      const healthRes = await fetchHealth();
+      setBackendOnline(healthRes.backendOnline);
+      setSettings(healthRes.settings);
+      setOllama(healthRes.ollama);
+      if (!healthRes.backendOnline) {
+        setInputMode('upload');
+      }
+      const [tplRes, tasksRes] = await Promise.all([
         fetchTemplates(),
         fetchTasks(),
       ]);
-      setSettings(healthRes.settings);
-      setOllama(healthRes.ollama);
       setTemplates(tplRes.templates);
       setFonts(tplRes.fonts);
       setTasks(tasksRes.tasks);
@@ -226,12 +231,15 @@ export default function App() {
 
           <div className="flex items-center gap-3">
             <div className="hidden items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1 text-xs text-zinc-300 sm:flex">
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+              <CheckCircle2
+                className={`h-3.5 w-3.5 ${
+                  backendOnline ? 'text-emerald-400' : 'text-amber-400'
+                }`}
+              />
               <span>
-                Whisper {settings?.whisper_model || 'base'} •{' '}
-                {ollama.running && ollama.models.length > 0
-                  ? `Ollama (${ollama.models[0]})`
-                  : 'Motor Local Pronto'}
+                {backendOnline
+                  ? `Motor Turbo Conectado (${settings?.whisper_model || 'base'})`
+                  : 'Modo Navegador (GitHub Pages)'}
               </span>
             </div>
 
@@ -691,6 +699,7 @@ export default function App() {
           onSaved={(newSet, newOl) => {
             setSettings(newSet);
             setOllama(newOl);
+            refreshAll();
           }}
         />
       )}
