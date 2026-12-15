@@ -29,6 +29,7 @@ from .db import (
     get_task,
     init_db,
     list_tasks,
+    update_task,
 )
 from .downloader import fetch_url_metadata
 from .ffmpeg_utils import get_ffmpeg_exe
@@ -285,6 +286,23 @@ def api_get_task(task_id: str) -> Dict[str, Any]:
                 task["transcript_lines"] = cached.get("lines") or []
                 task["language_code"] = cached.get("language_code") or ""
     return task
+
+
+@app.post("/api/tasks/{task_id}/retry")
+def api_retry_task(task_id: str) -> Dict[str, Any]:
+    task = get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Projeto não encontrado.")
+    updated = update_task(
+        task_id,
+        status="queued",
+        stage="queued",
+        progress=2.0,
+        message="Retomando processamento...",
+        error_message="",
+    )
+    enqueue_task(task_id)
+    return updated  # type: ignore[return-value]
 
 
 @app.delete("/api/tasks/{task_id}")

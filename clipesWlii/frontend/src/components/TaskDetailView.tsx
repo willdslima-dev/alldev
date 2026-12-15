@@ -10,6 +10,7 @@ import {
   Flame,
   Loader2,
   Plus,
+  RefreshCw,
   Scissors,
   Sliders,
   Sparkles,
@@ -20,6 +21,7 @@ import {
   deleteClip,
   fetchTask,
   formatSeconds,
+  retryTask,
 } from '../api';
 import type { CaptionTemplate, ClipItem, FontItem, TaskItem } from '../types';
 import { ClipStudioModal } from './ClipStudioModal';
@@ -204,6 +206,22 @@ export function TaskDetailView({ taskId, templates, fonts, onBack }: Props) {
                 {Math.round(task.progress)}%
               </span>
             </div>
+
+            {task.status === 'error' && (
+              <div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const retried = await retryTask(task.id);
+                    setTask((prev) => ({ ...prev, ...retried }));
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-bold text-zinc-950 hover:bg-emerald-400"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retomar Processamento (Sem Baixar Novamente)
+                </button>
+              </div>
+            )}
 
             <div className="h-2.5 w-full overflow-hidden rounded-full bg-zinc-800">
               <div

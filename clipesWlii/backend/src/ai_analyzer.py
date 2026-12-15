@@ -289,12 +289,17 @@ def _snap_to_lines(
 
 
 def _make_clean_hook_title(text: str, instructions: Optional[str] = None) -> str:
-    """Gera um título de gancho enxuto (3 a 8 palavras) baseado na primeira frase forte."""
-    first_sentence = re.split(r"[.!?]+", (text or "").strip())[0].strip()
-    words = [w.strip(",;:—–\"'()") for w in first_sentence.split() if w.strip(",;:—–\"'()")]
-    if instructions and len(words) < 3:
+    """Gera um título de gancho enxuto (4 a 8 palavras) baseado na abertura do trecho."""
+    sentences = [s.strip() for s in re.split(r"[.!?]+", (text or "").strip()) if s.strip()]
+    collected: List[str] = []
+    for sent in sentences:
+        tokens = [w.strip(",;:—–\"'()") for w in sent.split() if w.strip(",;:—–\"'()")]
+        collected.extend(tokens)
+        if len(collected) >= 5:
+            break
+    if instructions and len(collected) < 3:
         return instructions.strip()[:56]
-    selected = words[:7]
+    selected = collected[:7]
     title = " ".join(selected).strip()
     if not title:
         return "Momento em destaque"

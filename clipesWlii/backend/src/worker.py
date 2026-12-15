@@ -88,8 +88,19 @@ def _process_task_pipeline(task_id: str) -> None:
         task_upload_dir.mkdir(parents=True, exist_ok=True)
         task_clips_dir.mkdir(parents=True, exist_ok=True)
 
-        # ETAPA 1: Aquisição do vídeo (URL ou Upload)
-        if task["source_type"] == "url":
+        # ETAPA 1: Aquisição do vídeo (URL ou Upload) — reaproveita arquivo já baixado em caso de retry!
+        existing_source = Path(task["source_path"]) if task.get("source_path") else None
+        if existing_source and existing_source.exists() and existing_source.stat().st_size > 1024:
+            video_path = existing_source
+            meta = probe_video(video_path)
+            _emit_progress(
+                task_id,
+                stage="download",
+                progress=25.0,
+                message="Vídeo já disponível em disco — avançando para transcrição!",
+                extra_fields={"source_duration": float(meta["duration"] or task.get("source_duration") or 0.0)},
+            )
+        elif task["source_type"] == "url":
             _emit_progress(
                 task_id,
                 stage="download",
@@ -161,6 +172,8 @@ def _process_task_pipeline(task_id: str) -> None:
         transcript_data = transcribe_video(
             video_path,
             source_url=refreshed.get("source_url") or None,
+            range_start=refreshed.get("range_start"),
+            range_end=refreshed.get("range_end"),
             duration_sec=source_duration,
             progress_cb=lambda pct, msg: _emit_progress(
                 task_id,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import yt_dlp
 
@@ -105,26 +105,74 @@ def download_video_from_url(
     }
 
 
+def _pick_best_subtitle_lang(info: Dict[str, Any], preferred_lang: str = "") -> Tuple[Optional[str], bool]:
+    """Retorna (lang_key, is_auto) escolhendo apenas 1 faixa nativa para evitar HTTP 429 do YouTube."""
+    manual_subs = info.get("subtitles") or {}
+    auto_subs = info.get("automatic_captions") or {}
+    vid_lang = str(info.get("language") or "").strip()
+
+    candidates: List[str] = []
+    if preferred_lang:
+        candidates.extend([f"{preferred_lang}-orig", preferred_lang, preferred_lang.split("-")[0]])
+    if vid_lang:
+        base_vl = vid_lang.split("-")[0]
+        candidates.extend([f"{vid_lang}-orig", f"{base_vl}-orig", vid_lang, base_vl])
+    candidates.extend(["pt-orig", "pt-BR", "pt", "en-orig", "en", "es-orig", "es"])
+
+    for cand in candidates:
+        if cand in manual_subs:
+            return cand, False
+    for cand in candidates:
+        if cand in auto_subs:
+            return cand, True
+    if manual_subs:
+        first_k = next(iter(manual_subs.keys()))
+        if first_k != "live_chat":
+            return first_k, False
+    if auto_subs:
+        return next(iter(auto_subs.keys())), True
+    return None, False
+
+
 def extract_youtube_word_captions(url: str, dest_dir: Path, preferred_lang: str = "") -> Optional[Dict[str, Any]]:
-    """Tenta extrair legendas json3 com timestamps de palavras direto do YouTube (instantâneo e gratuito)."""
+    """Extrai legendas json3 com timestamps de cada palavra direto do YouTube em ~1 segundo."""
     dest_dir.mkdir(parents=True, exist_ok=True)
-    langs = [preferred_lang] if preferred_lang else ["pt", "pt-BR", "en", "es"]
-    ydl_opts: Dict[str, Any] = {
+    for old in dest_dir.glob("yt_subs*.json3"):
+        old.unlink(missing_ok=True)
+
+    probe_opts: Dict[str, Any] = {
         "skip_download": True,
-        "writesubtitles": True,
-        "writeautomaticsub": True,
-        "subtitleslangs": langs,
-        "subtitlesformat": "json3",
-        "outtmpl": str(dest_dir / "yt_subs.%(ext)s"),
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
     }
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=True)
+        with yt_dlp.YoutubeDL(probe_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
     except Exception:
         return None
+
+    chosen_lang, is_auto = _pick_best_subtitle_lang(info, preferred_lang)
+    if not chosen_lang:
+        return None
+
+    dl_opts: Dict[str, Any] = {
+        "skip_download": True,
+        "writesubtitles": not is_auto,
+        "writeautomaticsub": is_auto,
+        "subtitleslangs": [chosen_lang],
+        "subtitlesformat": "json3",
+        "outtmpl": str(dest_dir / "yt_subs.%(ext)s"),
+        "noplaylist": True,
+        "ignoreerrors": True,
+        "quiet": True,
+        "no_warnings": True,
+    }
+    try:
+        with yt_dlp.YoutubeDL(dl_opts) as ydl:
+            ydl.download([url])
+    except Exception:
+        pass
 
     sub_files = sorted(dest_dir.glob("yt_subs*.json3"))
     if not sub_files:
@@ -159,26 +207,25 @@ def extract_youtube_word_captions(url: str, dest_dir: Path, preferred_lang: str 
             continue
         for idx, (w_start, w_text) in enumerate(raw_tokens):
             if idx + 1 < len(raw_tokens):
-                w_end = max(w_start + 80, raw_tokens[idx + 1][0])
+                w_end = max(w_start + 70, raw_tokens[idx + 1][0])
             else:
-                w_end = max(w_start + 180, min(t_start + d_dur, w_start + 700))
+                w_end = max(w_start + 180, min(t_start + d_dur, w_start + 650))
             words.append({
                 "text": w_text,
                 "start": w_start,
                 "end": w_end,
-                "confidence": 0.92,
+                "confidence": 0.93,
             })
 
-    if len(words) < 10:
+    # Corrige sobreposições entre eventos consecutivos do YouTube
+    for idx in range(len(words) - 1):
+        if words[idx]["end"] > words[idx + 1]["start"]:
+            words[idx]["end"] = max(words[idx]["start"] + 50, words[idx + 1]["start"])
+
+    if len(words) < 8:
         return None
 
-    detected_lang = "pt"
-    m = re.search(r"yt_subs\.([a-zA-Z\-]+)\.json3", sub_file.name)
-    if m:
-        detected_lang = m.group(1)
-    elif info and info.get("language"):
-        detected_lang = str(info.get("language"))
-
+    detected_lang = chosen_lang.replace("-orig", "")
     full_text = " ".join(w["text"] for w in words)
     return {
         "words": words,

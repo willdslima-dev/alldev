@@ -1,4 +1,4 @@
-"""Motor de transcrição 100% gratuito com faster-whisper local (word-level timestamps) + cache."""
+"""Motor de transcrição 100% gratuito com legendas word-level instantâneas + OpenAI Whisper local (CDN Azure)."""
 
 from __future__ import annotations
 
@@ -8,34 +8,41 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from faster_whisper import WhisperModel
-
 from .config import CACHE_DIR, load_settings
 from .downloader import extract_youtube_word_captions
-from .ffmpeg_utils import run_ffmpeg
+from .ffmpeg_utils import get_ffmpeg_dir, run_ffmpeg
 
 _MODEL_LOCK = threading.Lock()
-_LOADED_MODELS: Dict[str, WhisperModel] = {}
+_LOADED_OPENAI_WHISPER: Dict[str, Any] = {}
 
 SENTENCE_END_RE = re.compile(r"[.!?…。！？][\"'”’)\]]*$")
 CLAUSE_END_RE = re.compile(r"[,;:—–\-][\"'”’)\]]*$")
 
 
-def _get_whisper_model(model_size: str) -> WhisperModel:
+def _get_openai_whisper_model(model_size: str):
+    """Carrega OpenAI Whisper oficial (baixa de openaipublic.azureedge.net — compatível com redes corporativas)."""
+    import os
+    import whisper
+
+    # Garante que o subprocesso interno do whisper encontre o nosso ffmpeg
+    ffmpeg_dir = get_ffmpeg_dir()
+    if ffmpeg_dir not in os.environ.get("PATH", ""):
+        os.environ["PATH"] = f"{ffmpeg_dir}:{os.environ.get('PATH', '')}"
+
     size = (model_size or "base").strip().lower()
-    if size not in {"tiny", "base", "small", "medium", "large-v3"}:
+    if size not in {"tiny", "base", "small", "medium"}:
         size = "base"
+
     with _MODEL_LOCK:
-        if size not in _LOADED_MODELS:
-            model_cache = CACHE_DIR / "whisper_models"
+        if size not in _LOADED_OPENAI_WHISPER:
+            model_cache = CACHE_DIR / "openai_whisper_models"
             model_cache.mkdir(parents=True, exist_ok=True)
-            _LOADED_MODELS[size] = WhisperModel(
+            _LOADED_OPENAI_WHISPER[size] = whisper.load_model(
                 size,
                 device="cpu",
-                compute_type="int8",
                 download_root=str(model_cache),
             )
-        return _LOADED_MODELS[size]
+        return _LOADED_OPENAI_WHISPER[size]
 
 
 def _prepare_16k_audio(video_path: Path) -> Path:
@@ -122,7 +129,6 @@ def format_words_into_analysis_lines(
         if SENTENCE_END_RE.search(txt):
             _flush()
         elif len(buf) >= max_words + 10 or dur >= int(max_duration_ms * 1.4):
-            # Corta na última vírgula ou pausa longa
             cut_idx = None
             for idx in range(len(buf) - 2, min_words - 2, -1):
                 if CLAUSE_END_RE.search(str(buf[idx].get("text", "")).strip()):
@@ -154,17 +160,35 @@ def save_cached_transcript(video_path: Path, data: Dict[str, Any]) -> Path:
     return cache_path
 
 
+def _shift_words_for_range(words: List[Dict[str, Any]], range_start_sec: Optional[float], range_end_sec: Optional[float]) -> List[Dict[str, Any]]:
+    """Ajusta timestamps quando apenas uma fatia do vídeo do YouTube foi baixada."""
+    if not range_start_sec and not range_end_sec:
+        return words
+    s_ms = int(round(float(range_start_sec or 0.0) * 1000))
+    e_ms = int(round(float(range_end_sec) * 1000)) if range_end_sec else 999_999_999
+    shifted = []
+    for w in words:
+        if w["end"] <= s_ms or w["start"] >= e_ms:
+            continue
+        ns = max(0, w["start"] - s_ms)
+        ne = max(ns + 50, w["end"] - s_ms)
+        shifted.append({**w, "start": ns, "end": ne})
+    return shifted
+
+
 def transcribe_video(
     video_path: Path,
     *,
     source_url: Optional[str] = None,
+    range_start: Optional[float] = None,
+    range_end: Optional[float] = None,
     duration_sec: float = 0.0,
     language_override: Optional[str] = None,
     provider_override: Optional[str] = None,
     whisper_model_override: Optional[str] = None,
     progress_cb: Optional[Callable[[float, str], None]] = None,
 ) -> Dict[str, Any]:
-    """Transcreve o vídeo com timestamps de palavras usando cache, YouTube Captions ou Whisper local."""
+    """Transcreve o vídeo com timestamps palavra por palavra usando legendas json3 instantâneas ou OpenAI Whisper local."""
     cached = load_cached_transcript(video_path)
     if cached and cached.get("words"):
         if progress_cb:
@@ -176,74 +200,73 @@ def transcribe_video(
     lang = (language_override if language_override is not None else settings.get("transcription_language", "")).strip() or None
     model_size = whisper_model_override or settings.get("whisper_model") or "base"
 
-    # Se usuário escolheu youtube_captions explicitamente (ou auto apenas se whisper falhar, mas para legendas perfeitas
-    # palavra-por-palavra priorizamos faster-whisper local, exceto quando youtube_captions é pedido diretamente).
-    if provider == "youtube_captions" and source_url:
+    # Em modo "auto" ou "youtube_captions", aproveita as legendas json3 palavra-por-palavra do YouTube em ~1s!
+    if provider in ("auto", "youtube_captions") and source_url:
         if progress_cb:
-            progress_cb(25.0, "Extraindo legendas sincronizadas do YouTube...")
+            progress_cb(20.0, "Extraindo legendas sincronizadas palavra por palavra do vídeo...")
         yt_data = extract_youtube_word_captions(source_url, video_path.parent, lang or "")
         if yt_data and yt_data.get("words"):
-            yt_data["lines"] = format_words_into_analysis_lines(yt_data["words"])
-            yt_data["formatted_transcript"] = "\n".join(
-                f"[{ln['start_time']} - {ln['end_time']}] {ln['text']}" for ln in yt_data["lines"]
-            )
-            save_cached_transcript(video_path, yt_data)
-            if progress_cb:
-                progress_cb(100.0, "Legendas extraídas com sucesso!")
-            return yt_data
+            adj_words = _shift_words_for_range(yt_data["words"], range_start, range_end)
+            if len(adj_words) >= 8:
+                yt_data["words"] = adj_words
+                yt_data["lines"] = format_words_into_analysis_lines(adj_words)
+                yt_data["formatted_transcript"] = "\n".join(
+                    f"[{ln['start_time']} - {ln['end_time']}] {ln['text']}" for ln in yt_data["lines"]
+                )
+                save_cached_transcript(video_path, yt_data)
+                # Limpa wav antigo se existir
+                video_path.with_name(f"{video_path.stem}.16k.wav").unlink(missing_ok=True)
+                if progress_cb:
+                    progress_cb(100.0, f"Transcrição instantânea concluída ({len(adj_words)} palavras sincronizadas)!")
+                return yt_data
 
+    # Transcrição local via OpenAI Whisper (baixa modelo da CDN oficial Azure — não depende do HuggingFace)
     if progress_cb:
-        progress_cb(10.0, f"Preparando áudio 16kHz para Whisper ({model_size})...")
+        progress_cb(15.0, f"Preparando áudio 16kHz para Whisper local ({model_size})...")
     audio_path = _prepare_16k_audio(video_path)
 
     if progress_cb:
-        progress_cb(20.0, f"Carregando modelo local faster-whisper '{model_size}' (100% grátis)...")
-    model = _get_whisper_model(model_size)
+        progress_cb(28.0, f"Carregando modelo OpenAI Whisper '{model_size}' no seu Mac...")
+    model = _get_openai_whisper_model(model_size)
 
-    segments_iter, info = model.transcribe(
+    if progress_cb:
+        progress_cb(40.0, f"Transcrevendo áudio com timestamps palavra por palavra ({model_size})...")
+
+    result = model.transcribe(
         str(audio_path),
         language=lang,
-        beam_size=3,
         word_timestamps=True,
-        vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 400},
+        fp16=False,
+        verbose=False,
     )
 
-    total_dur = max(1.0, float(getattr(info, "duration", 0.0) or duration_sec or 1.0))
     words: List[Dict[str, Any]] = []
-
-    for seg in segments_iter:
-        seg_words = getattr(seg, "words", None) or []
+    for seg in result.get("segments") or []:
+        seg_words = seg.get("words") or []
         if seg_words:
             for w in seg_words:
-                w_text = (w.word or "").strip()
+                w_text = str(w.get("word") or "").strip()
                 if not w_text:
                     continue
-                start_ms = max(0, int(round(float(w.start) * 1000)))
-                end_ms = max(start_ms + 40, int(round(float(w.end) * 1000)))
+                s_ms = max(0, int(round(float(w.get("start", 0.0)) * 1000)))
+                e_ms = max(s_ms + 40, int(round(float(w.get("end", 0.0)) * 1000)))
                 words.append({
                     "text": w_text,
-                    "start": start_ms,
-                    "end": end_ms,
-                    "confidence": round(float(getattr(w, "probability", 0.9)), 3),
+                    "start": s_ms,
+                    "end": e_ms,
+                    "confidence": round(float(w.get("probability", 0.9)), 3),
                 })
         else:
-            # Fallback proporcional caso o segmento não tenha lista de palavras
-            tokens = (seg.text or "").strip().split()
+            tokens = str(seg.get("text") or "").strip().split()
             if tokens:
-                s_ms = int(round(float(seg.start) * 1000))
-                e_ms = max(s_ms + 100, int(round(float(seg.end) * 1000)))
+                s_ms = int(round(float(seg.get("start", 0.0)) * 1000))
+                e_ms = max(s_ms + 100, int(round(float(seg.get("end", 0.0)) * 1000)))
                 step = max(40, (e_ms - s_ms) // len(tokens))
                 for idx, tok in enumerate(tokens):
                     ws = s_ms + idx * step
                     we = e_ms if idx == len(tokens) - 1 else ws + step
                     words.append({"text": tok, "start": ws, "end": we, "confidence": 0.85})
 
-        if progress_cb:
-            pct = min(98.0, 20.0 + (float(seg.end) / total_dur) * 78.0)
-            progress_cb(pct, f"Transcrevendo áudio localmente ({format_ms_to_mmss(int(seg.end * 1000))} / {format_ms_to_mmss(int(total_dur * 1000))})...")
-
-    # Remove arquivo temporário .16k.wav para economizar espaço
     if audio_path != video_path and audio_path.exists():
         audio_path.unlink(missing_ok=True)
 
@@ -257,10 +280,10 @@ def transcribe_video(
         "lines": lines,
         "text": " ".join(w["text"] for w in words),
         "formatted_transcript": formatted_transcript,
-        "language_code": getattr(info, "language", lang or "pt"),
-        "provider": f"whisper:{model_size}",
+        "language_code": str(result.get("language") or lang or "pt"),
+        "provider": f"openai-whisper:{model_size}",
     }
     save_cached_transcript(video_path, payload)
     if progress_cb:
-        progress_cb(100.0, f"Transcrição concluída ({len(words)} palavras sincronizadas)!")
+        progress_cb(100.0, f"Transcrição Whisper concluída ({len(words)} palavras sincronizadas)!")
     return payload

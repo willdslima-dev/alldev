@@ -98,6 +98,11 @@ export async function deleteTask(taskId: string) {
   return checkJson<{ deleted: string }>(res);
 }
 
+export async function retryTask(taskId: string) {
+  const res = await fetch(`/api/tasks/${taskId}/retry`, { method: 'POST' });
+  return checkJson<TaskItem>(res);
+}
+
 export async function rerenderClip(clipId: string, payload: Record<string, unknown>) {
   const res = await fetch(`/api/clips/${clipId}/rerender`, {
     method: 'POST',
