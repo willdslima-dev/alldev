@@ -29,6 +29,7 @@ import { TaskDetailView } from './components/TaskDetailView';
 import type {
   AppSettings,
   CaptionTemplate,
+  CropMode,
   FontItem,
   OllamaStatus,
   TaskItem,
@@ -64,7 +65,7 @@ export default function App() {
 
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [captionTemplate, setCaptionTemplate] = useState('hormozi');
-  const [cropMode, setCropMode] = useState<'face_track' | 'split_blur' | 'center'>('face_track');
+  const [cropMode, setCropMode] = useState<CropMode>('auto_opus');
   const [clipLength, setClipLength] = useState('auto');
   const [resolution, setResolution] = useState<'720p' | '1080p'>('720p');
   const [maxClips, setMaxClips] = useState(6);
@@ -472,18 +473,18 @@ export default function App() {
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-zinc-400">
-                    Enquadramento 9:16
+                    Enquadramento Inteligente 9:16
                   </label>
                   <select
                     value={cropMode}
-                    onChange={(e) =>
-                      setCropMode(e.target.value as 'face_track' | 'split_blur' | 'center')
-                    }
+                    onChange={(e) => setCropMode(e.target.value as CropMode)}
                     className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
                   >
-                    <option value="face_track">Rastreio Facial IA (9:16)</option>
-                    <option value="split_blur">Cinema Blur (16:9 Inteiro)</option>
-                    <option value="center">Centro Clássico (9:16)</option>
+                    <option value="auto_opus">✨ Auto OpusClip (Cima & Baixo / Rosto)</option>
+                    <option value="split_top_bottom">📱 Dividido: Cima & Baixo (React / Podcast)</option>
+                    <option value="face_track">🎯 Rosto Tela Cheia (9:16)</option>
+                    <option value="split_blur">🎬 Cinema Blur (16:9 Inteiro)</option>
+                    <option value="center">📐 Centro Clássico (9:16)</option>
                   </select>
                 </div>
 

@@ -8,6 +8,7 @@ import {
   Download,
   FileText,
   Flame,
+  Layers,
   Loader2,
   Plus,
   RefreshCw,
@@ -21,6 +22,7 @@ import {
   deleteClip,
   fetchTask,
   formatSeconds,
+  restyleAllTaskClips,
   retryTask,
 } from '../api';
 import type { CaptionTemplate, ClipItem, FontItem, TaskItem } from '../types';
@@ -51,6 +53,8 @@ export function TaskDetailView({ taskId, templates, fonts, onBack }: Props) {
   const [manualTitle, setManualTitle] = useState('Corte Manual');
   const [creatingManual, setCreatingManual] = useState(false);
   const [manualError, setManualError] = useState<string | null>(null);
+  const [restylingAll, setRestylingAll] = useState(false);
+  const [batchTopFit169, setBatchTopFit169] = useState(false);
 
   useEffect(() => {
     let closed = false;
@@ -96,6 +100,25 @@ export function TaskDetailView({ taskId, templates, fonts, onBack }: Props) {
     setTask((prev) =>
       prev ? { ...prev, clips: (prev.clips || []).filter((c) => c.id !== clipId) } : prev,
     );
+  }
+
+  async function handleBatchSplitScreen() {
+    if (!task) return;
+    setRestylingAll(true);
+    try {
+      const updated = await restyleAllTaskClips(task.id, {
+        crop_mode: 'split_top_bottom',
+        top_fit_16_9: batchTopFit169,
+      });
+      setTask((prev) => ({
+        ...prev,
+        ...updated,
+        transcript_lines: prev?.transcript_lines,
+        source_video_url: prev?.source_video_url,
+      }));
+    } finally {
+      setRestylingAll(false);
+    }
   }
 
   async function handleCreateManual() {
@@ -165,7 +188,11 @@ export function TaskDetailView({ taskId, templates, fonts, onBack }: Props) {
                 {task.caption_template.toUpperCase()}
               </span>
               <span className="rounded-full bg-zinc-800 px-2.5 py-0.5 text-[11px] text-zinc-300">
-                {task.crop_mode === 'face_track'
+                {task.crop_mode === 'auto_opus'
+                  ? '✨ Auto OpusClip (Cima & Baixo)'
+                  : task.crop_mode === 'split_top_bottom'
+                  ? '📱 Dividido Cima & Baixo'
+                  : task.crop_mode === 'face_track'
                   ? '9:16 Rastreio Facial'
                   : task.crop_mode === 'split_blur'
                   ? '9:16 Cinema Blur'
@@ -256,33 +283,64 @@ export function TaskDetailView({ taskId, templates, fonts, onBack }: Props) {
           </div>
         )}
 
-        {/* Abas Cortes vs Transcrição */}
-        <div className="flex items-center gap-3 border-t border-zinc-800 pt-4">
-          <button
-            type="button"
-            onClick={() => setTab('clips')}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
-              tab === 'clips'
-                ? 'bg-emerald-500 text-zinc-950'
-                : 'bg-zinc-800/70 text-zinc-300 hover:bg-zinc-800'
-            }`}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            Cortes Virais ({clips.length})
-          </button>
+        {/* Abas Cortes vs Transcrição + Conversão Rápida Cima & Baixo OpusClip */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800 pt-4">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setTab('clips')}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
+                tab === 'clips'
+                  ? 'bg-emerald-500 text-zinc-950'
+                  : 'bg-zinc-800/70 text-zinc-300 hover:bg-zinc-800'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Cortes Virais ({clips.length})
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setTab('transcript')}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
-              tab === 'transcript'
-                ? 'bg-emerald-500 text-zinc-950'
-                : 'bg-zinc-800/70 text-zinc-300 hover:bg-zinc-800'
-            }`}
-          >
-            <FileText className="h-3.5 w-3.5" />
-            Transcrição & Corte Manual
-          </button>
+            <button
+              type="button"
+              onClick={() => setTab('transcript')}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
+                tab === 'transcript'
+                  ? 'bg-emerald-500 text-zinc-950'
+                  : 'bg-zinc-800/70 text-zinc-300 hover:bg-zinc-800'
+              }`}
+            >
+              <FileText className="h-3.5 w-3.5" />
+              Transcrição & Corte Manual
+            </button>
+          </div>
+
+          {clips.length > 0 && (
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-1.5 text-xs text-zinc-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={batchTopFit169}
+                  onChange={(e) => setBatchTopFit169(e.target.checked)}
+                  className="accent-emerald-500"
+                />
+                16:9 Inteiro no Topo
+              </label>
+              <button
+                type="button"
+                disabled={restylingAll}
+                onClick={handleBatchSplitScreen}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+              >
+                {restylingAll ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Layers className="h-3.5 w-3.5" />
+                )}
+                {restylingAll
+                  ? 'Convertendo cortes p/ Cima & Baixo...'
+                  : 'Aplicar Cima & Baixo (OpusClip) em Todos'}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
