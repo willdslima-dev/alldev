@@ -15,12 +15,12 @@ from uuid import uuid4
 import aiofiles
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .ai_analyzer import detect_ollama_status, ensure_ollama_running
-from .config import CLIPS_DIR, FONTS_DIR, UPLOADS_DIR, load_settings, save_settings
+from .config import CLIPS_DIR, FONTS_DIR, PROJECT_ROOT, UPLOADS_DIR, load_settings, save_settings
 from .db import (
     create_task,
     delete_clip_row,
@@ -393,3 +393,13 @@ def api_delete_clip(clip_id: str) -> Dict[str, Any]:
     mp4_path.with_suffix(".jpg").unlink(missing_ok=True)
     delete_clip_row(clip_id)
     return {"deleted": clip_id}
+
+
+_FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
+if _FRONTEND_DIST.exists():
+    app.mount("/assets", StaticFiles(directory=str(_FRONTEND_DIST / "assets")), name="frontend_assets")
+
+    @app.get("/")
+    def serve_spa_index():
+        return FileResponse(str(_FRONTEND_DIST / "index.html"))
+
