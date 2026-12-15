@@ -42,7 +42,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "openai_api_key": "",
     "openai_model": "gpt-4o-mini",
     "default_caption_template": "hormozi",
-    "default_crop_mode": "face_track",  # face_track | split_blur | center
+    "default_crop_mode": "auto_opus",   # auto_opus | split_top_bottom | face_track | split_blur | center
     "output_resolution": "720p",        # 720p (720x1280) | 1080p (1080x1920)
     "default_clip_length": "auto",      # auto | short (<30s) | medium (30-60s) | long (60-90s)
     "max_clips": 6,

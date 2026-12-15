@@ -215,10 +215,10 @@ def _process_task_pipeline(task_id: str) -> None:
             engine_used=analysis.get("engine_used") or "heuristic-local",
         )
 
-        # ETAPA 4: Renderização 9:16 com enquadramento facial + legendas dinâmicas
+        # ETAPA 4: Renderização 9:16 com enquadramento facial / Split-Screen Opus + legendas dinâmicas
         total_segs = len(segments)
         template_id = refreshed.get("caption_template") or "hormozi"
-        crop_mode = refreshed.get("crop_mode") or "face_track"
+        crop_mode = refreshed.get("crop_mode") or "auto_opus"
         resolution = refreshed.get("resolution") or "720p"
 
         for idx, seg in enumerate(segments):
@@ -234,20 +234,6 @@ def _process_task_pipeline(task_id: str) -> None:
             file_rel = f"{task_id}/clip_{idx + 1:02d}_{clip_id}.mp4"
             output_mp4 = CLIPS_DIR / file_rel
 
-            style_state = {
-                "template_id": template_id,
-                "crop_mode": crop_mode,
-                "manual_x_bias": None,
-                "show_hook_title": True,
-                "include_captions": True,
-                "resolution": resolution,
-                "font_override": None,
-                "font_size_override": None,
-                "position_y_override": None,
-                "primary_color_override": None,
-                "highlight_color_override": None,
-            }
-
             render_res = render_vertical_clip(
                 source_video=video_path,
                 output_mp4=output_mp4,
@@ -261,6 +247,26 @@ def _process_task_pipeline(task_id: str) -> None:
                 include_captions=True,
                 resolution=resolution,
             )
+
+            style_state = {
+                "template_id": template_id,
+                "crop_mode": crop_mode,
+                "manual_x_bias": None,
+                "split_ratio": 0.50,
+                "swap_split": False,
+                "top_box_manual": None,
+                "bottom_box_manual": None,
+                "top_fit_16_9": False,
+                "last_layout": render_res.get("layout"),
+                "show_hook_title": True,
+                "include_captions": True,
+                "resolution": resolution,
+                "font_override": None,
+                "font_size_override": None,
+                "position_y_override": None,
+                "primary_color_override": None,
+                "highlight_color_override": None,
+            }
 
             thumb_rel = ""
             if render_res.get("thumbnail_path"):
@@ -343,6 +349,11 @@ def rerender_existing_clip_sync(clip_id: str, updates: Dict[str, Any]) -> Dict[s
         "template_id",
         "crop_mode",
         "manual_x_bias",
+        "split_ratio",
+        "swap_split",
+        "top_box_manual",
+        "bottom_box_manual",
+        "top_fit_16_9",
         "show_hook_title",
         "include_captions",
         "resolution",
@@ -364,8 +375,13 @@ def rerender_existing_clip_sync(clip_id: str, updates: Dict[str, Any]) -> Dict[s
         transcript_data=transcript_data,
         custom_words=custom_words,
         template_id=style.get("template_id") or "hormozi",
-        crop_mode=style.get("crop_mode") or "face_track",
+        crop_mode=style.get("crop_mode") or "auto_opus",
         manual_x_bias=style.get("manual_x_bias"),
+        split_ratio=float(style.get("split_ratio") or 0.50),
+        swap_split=bool(style.get("swap_split", False)),
+        top_box_manual=style.get("top_box_manual"),
+        bottom_box_manual=style.get("bottom_box_manual"),
+        top_fit_16_9=bool(style.get("top_fit_16_9", False)),
         hook_title=new_title,
         show_hook_title=bool(style.get("show_hook_title", True)),
         include_captions=bool(style.get("include_captions", True)),
@@ -376,6 +392,7 @@ def rerender_existing_clip_sync(clip_id: str, updates: Dict[str, Any]) -> Dict[s
         primary_color_override=style.get("primary_color_override"),
         highlight_color_override=style.get("highlight_color_override"),
     )
+    style["last_layout"] = render_res.get("layout")
 
     rendered_words = render_res.get("words") or []
     updated_text = " ".join(w["text"] for w in rendered_words) if rendered_words else clip.get("text", "")
@@ -468,3 +485,17 @@ def create_manual_clip_sync(task_id: str, payload: Dict[str, Any]) -> Dict[str, 
         "thumb_rel": thumb_rel,
     })
     return clip_record
+
+
+def restyle_all_task_clips_sync(task_id: str, updates: Dict[str, Any]) -> Dict[str, Any]:
+    """Re-renderiza todos os clipes de uma tarefa com um novo modo de enquadramento (ex: Cima & Baixo OpusClip)."""
+    task = get_task(task_id)
+    if not task:
+        raise ValueError("Projeto não encontrado.")
+    clips = task.get("clips") or []
+    for cl in clips:
+        rerender_existing_clip_sync(cl["id"], updates)
+    if "crop_mode" in updates and updates["crop_mode"]:
+        update_task(task_id, crop_mode=updates["crop_mode"])
+    return get_task(task_id)  # type: ignore[return-value]
+

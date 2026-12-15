@@ -32,13 +32,15 @@ from .db import (
     update_task,
 )
 from .downloader import fetch_url_metadata
-from .ffmpeg_utils import get_ffmpeg_exe
+from .ffmpeg_utils import get_ffmpeg_exe, run_ffmpeg
+from .reframer import plan_clip_layout
 from .templates import CAPTION_TEMPLATES, list_fonts
 from .transcriber import load_cached_transcript
 from .worker import (
     create_manual_clip_sync,
     enqueue_task,
     rerender_existing_clip_sync,
+    restyle_all_task_clips_sync,
     subscribe_task_events,
     unsubscribe_task_events,
 )
@@ -76,7 +78,7 @@ class CreateUrlTaskRequest(BaseModel):
     title: Optional[str] = None
     thumbnail_url: Optional[str] = None
     caption_template: str = "hormozi"
-    crop_mode: str = "face_track"
+    crop_mode: str = "auto_opus"
     clip_length: str = "auto"
     resolution: str = "720p"
     max_clips: int = 6
@@ -93,6 +95,11 @@ class RerenderClipRequest(BaseModel):
     template_id: Optional[str] = None
     crop_mode: Optional[str] = None
     manual_x_bias: Optional[float] = None
+    split_ratio: Optional[float] = None
+    swap_split: Optional[bool] = None
+    top_box_manual: Optional[Dict[str, float]] = None
+    bottom_box_manual: Optional[Dict[str, float]] = None
+    top_fit_16_9: Optional[bool] = None
     show_hook_title: Optional[bool] = None
     include_captions: Optional[bool] = None
     resolution: Optional[str] = None
@@ -101,6 +108,13 @@ class RerenderClipRequest(BaseModel):
     position_y_override: Optional[float] = None
     primary_color_override: Optional[str] = None
     highlight_color_override: Optional[str] = None
+
+
+class RestyleTaskRequest(BaseModel):
+    crop_mode: str = "split_top_bottom"
+    swap_split: bool = False
+    top_fit_16_9: bool = False
+    template_id: Optional[str] = None
 
 
 class ManualClipRequest(BaseModel):
@@ -226,7 +240,7 @@ def api_create_url_task(req: CreateUrlTaskRequest) -> Dict[str, Any]:
 async def api_create_upload_task(
     file: UploadFile = File(...),
     caption_template: str = Form("hormozi"),
-    crop_mode: str = Form("face_track"),
+    crop_mode: str = Form("auto_opus"),
     clip_length: str = Form("auto"),
     resolution: str = Form("720p"),
     max_clips: int = Form(6),
@@ -390,10 +404,86 @@ async def api_create_manual_clip(task_id: str, req: ManualClipRequest) -> Dict[s
 
 @app.post("/api/clips/{clip_id}/rerender")
 async def api_rerender_clip(clip_id: str, req: RerenderClipRequest) -> Dict[str, Any]:
-    updates = {k: v for k, v in req.model_dump().items() if v is not None}
+    # Permite enviar None explícito em campos resetáveis (position_y_override, top_box_manual, etc.)
+    updates = req.model_dump(exclude_unset=True)
     try:
         updated = await asyncio.to_thread(rerender_existing_clip_sync, clip_id, updates)
         return updated
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.get("/api/clips/{clip_id}/source-frame")
+def api_clip_source_frame(clip_id: str, offset: float = 1.5):
+    """Extrai um quadro 16:9 original do trecho para o Inspetor Visual Cima/Baixo no Estúdio."""
+    clip = get_clip(clip_id)
+    if not clip:
+        raise HTTPException(status_code=404, detail="Clipe não encontrado.")
+    task = get_task(clip["task_id"])
+    if not task or not task.get("source_path"):
+        raise HTTPException(status_code=404, detail="Vídeo original não encontrado.")
+    src_video = Path(task["source_path"])
+    if not src_video.exists():
+        raise HTTPException(status_code=404, detail="Arquivo de vídeo original ausente.")
+
+    target_t = min(float(clip["end_sec"]) - 0.1, float(clip["start_sec"]) + max(0.0, offset))
+    frame_jpg = CLIPS_DIR / clip["task_id"] / f"srcframe_{clip_id}_{int(target_t * 10)}.jpg"
+    if not frame_jpg.exists():
+        frame_jpg.parent.mkdir(parents=True, exist_ok=True)
+        run_ffmpeg(
+            [
+                "-y",
+                "-ss", f"{max(0.0, target_t):.2f}",
+                "-i", str(src_video),
+                "-frames:v", "1",
+                "-vf", "scale=960:-2",
+                "-q:v", "3",
+                str(frame_jpg),
+            ],
+            timeout=30,
+        )
+    if not frame_jpg.exists():
+        raise HTTPException(status_code=500, detail="Falha ao extrair quadro original.")
+    return FileResponse(str(frame_jpg), media_type="image/jpeg")
+
+
+@app.get("/api/clips/{clip_id}/layout-plan")
+async def api_clip_layout_plan(clip_id: str, crop_mode: str = "split_top_bottom", swap_split: bool = False) -> Dict[str, Any]:
+    """Calcula as coordenadas automáticas (top_norm / bot_norm) dos rostos neste clipe."""
+    clip = get_clip(clip_id)
+    if not clip:
+        raise HTTPException(status_code=404, detail="Clipe não encontrado.")
+    task = get_task(clip["task_id"])
+    if not task or not task.get("source_path"):
+        raise HTTPException(status_code=404, detail="Vídeo original não encontrado.")
+    src_video = Path(task["source_path"])
+    plan = await asyncio.to_thread(
+        plan_clip_layout,
+        src_video,
+        float(clip["start_sec"]),
+        float(clip["end_sec"]),
+        crop_mode=crop_mode,
+        swap_split=swap_split,
+    )
+    return plan
+
+
+@app.post("/api/tasks/{task_id}/restyle-all")
+async def api_restyle_all_clips(task_id: str, req: RestyleTaskRequest) -> Dict[str, Any]:
+    updates: Dict[str, Any] = {
+        "crop_mode": req.crop_mode,
+        "swap_split": req.swap_split,
+        "top_fit_16_9": req.top_fit_16_9,
+        "top_box_manual": None,
+        "bottom_box_manual": None,
+        "position_y_override": None,
+    }
+    if req.template_id:
+        updates["template_id"] = req.template_id
+    try:
+        return await asyncio.to_thread(restyle_all_task_clips_sync, task_id, updates)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:

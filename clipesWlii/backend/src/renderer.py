@@ -1,11 +1,10 @@
-"""Renderizador de Clipes 9:16 em Passe Único com Legendas Animadas ASS (libass) + Hook Title.
+"""Renderizador de Clipes 9:16 em Passe Único (Auto-Opus, Split-Screen Cima & Baixo, Face-Track e Cinema Blur).
 
-Engenharia reversa e aprimoramento do `media/captions.py` + `media/reframing.py` do SupoClip:
-- Sincronia palavra por palavra (karaoke pop, pílula Hormozi/TikTok, neon glow, fade)
-- Medição exata de largura de glifos via Pillow TrueType para nunca cortar texto nas bordas
-- Quebra inteligente de linhas em pausas de fala e finais de frase
-- Hook Title (manchete inicial nos primeiros 3.8s) com destaque automático em números/power words
-- 3 modos de enquadramento 9:16: Face-Track Inteligente, Fundo Blur Cinema (16:9 íntegro) e Centro
+Recursos estilo OpusClip:
+- Split-Screen Cima & Baixo (`vstack`) para Reacts (Conteúdo + Facecam) e Podcasts (Pessoa 1 + Pessoa 2)
+- Opção "16:9 Inteiro no Topo" para não cortar textos/imagens largas em vídeos de react
+- Posicionamento automático das legendas dinâmicas exatamente na divisa central (50%) quando em tela dividida
+- Sincronia palavra por palavra (karaoke pop, pílula Hormozi/TikTok, neon glow, fade) + Hook Title
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ from .ffmpeg_utils import (
     probe_video,
     run_ffmpeg,
 )
-from .reframer import compute_smart_crop_9_16
+from .reframer import plan_clip_layout
 from .templates import get_template, is_power_word, resolve_font_path
 
 SENTENCE_END_RE = re.compile(r"[.!?…。！？][\"'”’)\]]*$")
@@ -120,7 +119,6 @@ def _group_words_into_chunks(
     measure_fn,
     max_width_px: float,
 ) -> List[Tuple[int, int, float]]:
-    """Agrupa palavras respeitando pausas, pontuação e largura máxima em pixels."""
     if not words:
         return []
 
@@ -194,6 +192,7 @@ def generate_ass_file(
     font_override: Optional[str] = None,
     font_size_override: Optional[int] = None,
     position_y_override: Optional[float] = None,
+    auto_seam_y: Optional[float] = None,
     primary_color_override: Optional[str] = None,
     highlight_color_override: Optional[str] = None,
 ) -> bool:
@@ -226,14 +225,20 @@ def generate_ass_file(
     style_outline = back_col if border_style == 3 else stroke_col
     style_bord = max(outline_px, font_px // 6) if border_style == 3 else outline_px
 
-    pos_y_frac = float(position_y_override if position_y_override is not None else tpl.get("position_y", 0.76))
-    pos_y_frac = max(0.15, min(0.90, pos_y_frac))
+    # Se estiver em Split-Screen e o usuário não forçou Y manual, posiciona bem na divisa central estilo OpusClip!
+    if position_y_override is not None:
+        pos_y_frac = float(position_y_override)
+    elif auto_seam_y is not None:
+        pos_y_frac = float(auto_seam_y)
+    else:
+        pos_y_frac = float(tpl.get("position_y", 0.76))
+
+    pos_y_frac = max(0.12, min(0.90, pos_y_frac))
     center_x = video_width // 2
     center_y = int(video_height * pos_y_frac)
 
-    # Estilo do Hook Title (manchete inicial no topo)
-    hook_px = min(84, max(font_px + 4, int(round(font_px * 1.15))))
-    hook_margin_v = max(70, int(video_height * 0.09))
+    hook_px = min(80, max(font_px + 2, int(round(font_px * 1.12))))
+    hook_margin_v = max(54, int(video_height * (0.06 if auto_seam_y is not None else 0.09)))
     hook_outline_px = max(4, round(hook_px * 0.09))
 
     header = f"""[Script Info]
@@ -255,7 +260,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
     events: List[str] = []
 
-    # 1. Hook Title nos segundos de abertura
     clean_hook = (hook_title or "").strip()
     if show_hook_title and clean_hook and clip_duration >= 2.0:
         h_text = clean_hook.upper() if uppercase else clean_hook
@@ -280,7 +284,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             f"{{\\fs{fit_px}\\fad(140,220)\\fscx90\\fscy90\\t(0,150,\\fscx100\\fscy100)}}{joined_hook}"
         )
 
-    # 2. Legendas sincronizadas palavra por palavra
     if include_captions and words:
         max_w_px = video_width * 0.86 - 2 * (max(style_bord, box_bord if word_box else 0) + shadow_px)
         chunks = _group_words_into_chunks(
@@ -388,8 +391,13 @@ def render_vertical_clip(
     transcript_data: Optional[Dict[str, Any]] = None,
     custom_words: Optional[List[Dict[str, Any]]] = None,
     template_id: str = "hormozi",
-    crop_mode: str = "face_track",
+    crop_mode: str = "auto_opus",
     manual_x_bias: Optional[float] = None,
+    split_ratio: float = 0.50,
+    swap_split: bool = False,
+    top_box_manual: Optional[Dict[str, float]] = None,
+    bottom_box_manual: Optional[Dict[str, float]] = None,
+    top_fit_16_9: bool = False,
     hook_title: Optional[str] = None,
     show_hook_title: bool = True,
     include_captions: bool = True,
@@ -400,13 +408,31 @@ def render_vertical_clip(
     primary_color_override: Optional[str] = None,
     highlight_color_override: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Renderiza um corte vertical 9:16 completo em MP4 H.264 + AAC sem marca d'água."""
+    """Renderiza um corte vertical 9:16 completo (Auto-Opus, Split Cima/Baixo, Face-Track ou Blur)."""
     output_mp4.parent.mkdir(parents=True, exist_ok=True)
     meta = probe_video(source_video)
     duration = max(0.5, float(end_sec) - float(start_sec))
 
     out_w, out_h = (1080, 1920) if resolution == "1080p" else (720, 1280)
     words = _extract_clip_words(transcript_data, start_sec, end_sec, custom_words=custom_words)
+
+    layout = plan_clip_layout(
+        source_video,
+        start_sec,
+        end_sec,
+        crop_mode=crop_mode,
+        out_w=out_w,
+        out_h=out_h,
+        manual_x_bias=manual_x_bias,
+        split_ratio=split_ratio,
+        swap_split=swap_split,
+        top_box_manual=top_box_manual,
+        bottom_box_manual=bottom_box_manual,
+        top_fit_16_9=top_fit_16_9,
+    )
+
+    resolved_mode = layout["resolved_mode"]
+    auto_seam_y = layout.get("recommended_caption_y")
 
     ass_path = output_mp4.with_suffix(".ass")
     has_ass = generate_ass_file(
@@ -422,6 +448,7 @@ def render_vertical_clip(
         font_override=font_override,
         font_size_override=font_size_override,
         position_y_override=position_y_override,
+        auto_seam_y=auto_seam_y,
         primary_color_override=primary_color_override,
         highlight_color_override=highlight_color_override,
     )
@@ -430,19 +457,38 @@ def render_vertical_clip(
     fonts_escaped = ffmpeg_escape_filter_path(FONTS_DIR)
     ass_filter = f",ass=filename='{ass_escaped}':fontsdir='{fonts_escaped}'" if has_ass else ""
 
-    crop_info = compute_smart_crop_9_16(
-        source_video,
-        start_sec,
-        end_sec,
-        crop_mode=crop_mode,
-        manual_x_bias=manual_x_bias,
-    )
-
     tmp_mp4 = output_mp4.with_name(f".{output_mp4.stem}.tmp.mp4")
 
-    if crop_mode == "split_blur":
-        # Modo Cinema / Podcast Wide: fundo 9:16 desfocado + quadro 16:9 nítido centralizado + legendas
-        cx, cy, cw, ch = crop_info["x"], crop_info["y"], crop_info["w"], crop_info["h"]
+    if resolved_mode == "split_top_bottom":
+        tb = layout["top_box"]
+        bb = layout["bot_box"]
+        th_out = int(layout["top_out_h"])
+        bh_out = int(layout["bot_out_h"])
+
+        if top_fit_16_9:
+            # Quadro 16:9 inteiro encaixado na metade de cima sobre fundo desfocado + close-up embaixo
+            filter_complex = (
+                f"[0:v]split=3[vt_bg][vt_fg][vb];"
+                f"[vt_bg]crop={tb['w']}:{tb['h']}:{tb['x']}:{tb['y']},scale={out_w}:{th_out}:flags=fast_bilinear,boxblur=20:3,eq=brightness=-0.12[tbg];"
+                f"[vt_fg]scale={out_w}:{th_out}:force_original_aspect_ratio=decrease:flags=lanczos[tfg];"
+                f"[tbg][tfg]overlay=(W-w)/2:(H-h)/2,setsar=1[top];"
+                f"[vb]crop={bb['w']}:{bb['h']}:{bb['x']}:{bb['y']},scale={out_w}:{bh_out}:flags=lanczos,setsar=1[bot];"
+                f"[top][bot]vstack=inputs=2,"
+                f"drawbox=x=0:y={max(0, th_out - 2)}:w={out_w}:h=4:color=black@0.85:t=fill"
+                f"{ass_filter}[vout]"
+            )
+        else:
+            filter_complex = (
+                f"[0:v]split=2[vt][vb];"
+                f"[vt]crop={tb['w']}:{tb['h']}:{tb['x']}:{tb['y']},scale={out_w}:{th_out}:flags=lanczos,setsar=1[top];"
+                f"[vb]crop={bb['w']}:{bb['h']}:{bb['x']}:{bb['y']},scale={out_w}:{bh_out}:flags=lanczos,setsar=1[bot];"
+                f"[top][bot]vstack=inputs=2,"
+                f"drawbox=x=0:y={max(0, th_out - 2)}:w={out_w}:h=4:color=black@0.85:t=fill"
+                f"{ass_filter}[vout]"
+            )
+        vf_args = ["-filter_complex", filter_complex, "-map", "[vout]"]
+    elif resolved_mode == "split_blur":
+        cx, cy, cw, ch = layout["x"], layout["y"], layout["w"], layout["h"]
         fg_chain = f"scale={out_w}:-2:flags=lanczos"
         bg_chain = (
             f"crop={cw}:{ch}:{cx}:{cy},"
@@ -457,7 +503,7 @@ def render_vertical_clip(
         )
         vf_args = ["-filter_complex", filter_complex, "-map", "[vout]"]
     else:
-        cx, cy, cw, ch = crop_info["x"], crop_info["y"], crop_info["w"], crop_info["h"]
+        cx, cy, cw, ch = layout["x"], layout["y"], layout["w"], layout["h"]
         vf_chain = f"crop={cw}:{ch}:{cx}:{cy},scale={out_w}:{out_h}:flags=lanczos,setsar=1{ass_filter}"
         vf_args = ["-vf", vf_chain, "-map", "0:v:0"]
 
@@ -503,7 +549,7 @@ def render_vertical_clip(
         "clip_path": output_mp4,
         "thumbnail_path": thumb_path if thumb_path.exists() else None,
         "words": words,
-        "crop_info": crop_info,
+        "layout": layout,
         "duration": round(duration, 2),
         "width": out_w,
         "height": out_h,
