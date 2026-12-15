@@ -394,8 +394,14 @@ def _build_dynamic_opus_segments(
             and median_pip_mot >= 1.1
         )
 
-        # Caso 1: Criador cortou para câmera cheia para comentar (sem PiP ativa, rosto principal grande >= 4%)
-        if not pip_tracks and len(main_tracks) == 1 and main_tracks[0]["area_frac"] >= 0.038:
+        # Filtra apenas rostos reais de cena principal (ignora objetos/miniaturas < 1.2% da tela ou < 18% do apresentador)
+        real_main = [
+            t for t in main_tracks
+            if t["area_frac"] >= 0.012 and (not main_tracks or t["area_frac"] >= main_tracks[0]["area_frac"] * 0.18)
+        ]
+
+        # Caso 1: Criador cortou para câmera cheia para comentar (sem PiP ativa, 1 rosto principal grande >= 3.8%)
+        if not pip_tracks and len(real_main) <= 1 and main_tracks and main_tracks[0]["area_frac"] >= 0.038:
             raw_shots.append({
                 "start": seg_start,
                 "end": seg_end,
@@ -419,7 +425,7 @@ def _build_dynamic_opus_segments(
         # Caso 3: React ativo com PiP no canto (vídeo rolando em cima + close na PiP embaixo!)
         if pip_tracks:
             pip_f = pip_tracks[0]
-            content_f = main_tracks[0] if main_tracks else None
+            content_f = real_main[0] if real_main else None
             t_box = _content_box_avoiding_facecam(pip_f, content_f, top_aspect, src_w, src_h)
             b_box = _face_zoom_box(pip_f, bot_aspect, src_w, src_h)
             if swap_split:
@@ -434,9 +440,9 @@ def _build_dynamic_opus_segments(
             })
             continue
 
-        # Caso 4: Podcast / 2 Pessoas na mesma cena
-        if len(main_tracks) >= 2 and abs(main_tracks[0]["cx_frac"] - main_tracks[1]["cx_frac"]) >= 0.20:
-            left_f, right_f = sorted(main_tracks[:2], key=lambda c: c["cx"])
+        # Caso 4: Podcast / 2 Pessoas reais na mesma cena
+        if len(real_main) >= 2 and abs(real_main[0]["cx_frac"] - real_main[1]["cx_frac"]) >= 0.20:
+            left_f, right_f = sorted(real_main[:2], key=lambda c: c["cx"])
             t_box = _face_zoom_box(left_f, top_aspect, src_w, src_h)
             b_box = _face_zoom_box(right_f, bot_aspect, src_w, src_h)
             if swap_split:
