@@ -1,3 +1,31 @@
+export type CropMode =
+  | 'auto_opus'
+  | 'split_top_bottom'
+  | 'face_track'
+  | 'split_blur'
+  | 'center';
+
+export interface SplitNormBox {
+  cx: number;
+  cy: number;
+  zoom: number;
+}
+
+export interface LayoutPlanInfo {
+  resolved_mode: string;
+  sub_kind?: string;
+  src_w: number;
+  src_h: number;
+  split_ratio?: number;
+  top_box?: { x: number; y: number; w: number; h: number };
+  bot_box?: { x: number; y: number; w: number; h: number };
+  top_norm?: SplitNormBox;
+  bot_norm?: SplitNormBox;
+  top_fit_16_9?: boolean;
+  recommended_caption_y?: number | null;
+  faces_found?: number;
+}
+
 export interface ViralityBreakdown {
   hook_score: number;
   engagement_score: number;
@@ -15,8 +43,14 @@ export interface ClipWord {
 
 export interface ClipStyle {
   template_id: string;
-  crop_mode: 'face_track' | 'split_blur' | 'center';
+  crop_mode: CropMode;
   manual_x_bias?: number | null;
+  split_ratio?: number;
+  swap_split?: boolean;
+  top_box_manual?: SplitNormBox | null;
+  bottom_box_manual?: SplitNormBox | null;
+  top_fit_16_9?: boolean;
+  last_layout?: LayoutPlanInfo | null;
   show_hook_title: boolean;
   include_captions: boolean;
   resolution: '720p' | '1080p';
@@ -72,7 +106,7 @@ export interface TaskItem {
   progress: number;
   message: string;
   caption_template: string;
-  crop_mode: 'face_track' | 'split_blur' | 'center';
+  crop_mode: CropMode;
   clip_length: string;
   resolution: '720p' | '1080p';
   max_clips: number;

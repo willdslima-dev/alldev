@@ -2,7 +2,9 @@ import type {
   AppSettings,
   CaptionTemplate,
   ClipItem,
+  CropMode,
   FontItem,
+  LayoutPlanInfo,
   OllamaStatus,
   TaskItem,
 } from './types';
@@ -100,6 +102,36 @@ export async function deleteTask(taskId: string) {
 
 export async function retryTask(taskId: string) {
   const res = await fetch(`/api/tasks/${taskId}/retry`, { method: 'POST' });
+  return checkJson<TaskItem>(res);
+}
+
+export async function fetchClipLayoutPlan(
+  clipId: string,
+  cropMode: CropMode = 'split_top_bottom',
+  swapSplit = false,
+) {
+  const params = new URLSearchParams({
+    crop_mode: cropMode,
+    swap_split: String(swapSplit),
+  });
+  const res = await fetch(`/api/clips/${clipId}/layout-plan?${params.toString()}`);
+  return checkJson<LayoutPlanInfo>(res);
+}
+
+export async function restyleAllTaskClips(
+  taskId: string,
+  payload: {
+    crop_mode: CropMode;
+    swap_split?: boolean;
+    top_fit_16_9?: boolean;
+    template_id?: string;
+  },
+) {
+  const res = await fetch(`/api/tasks/${taskId}/restyle-all`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
   return checkJson<TaskItem>(res);
 }
 
