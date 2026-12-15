@@ -1,0 +1,395 @@
+"""API Principal FastAPI do ClipesWill — 100% Gratuito, Local e Sem Limites."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+import subprocess
+import zipfile
+from io import BytesIO
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+from uuid import uuid4
+
+import aiofiles
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from .ai_analyzer import detect_ollama_status, ensure_ollama_running
+from .config import CLIPS_DIR, FONTS_DIR, UPLOADS_DIR, load_settings, save_settings
+from .db import (
+    create_task,
+    delete_clip_row,
+    delete_task_row,
+    get_clip,
+    get_task,
+    init_db,
+    list_tasks,
+)
+from .downloader import fetch_url_metadata
+from .ffmpeg_utils import get_ffmpeg_exe
+from .templates import CAPTION_TEMPLATES, list_fonts
+from .transcriber import load_cached_transcript
+from .worker import (
+    create_manual_clip_sync,
+    enqueue_task,
+    rerender_existing_clip_sync,
+    subscribe_task_events,
+    unsubscribe_task_events,
+)
+
+app = FastAPI(
+    title="ClipesWill API",
+    description="Estúdio pessoal e 100% gratuito de cortes virais 9:16 com IA local.",
+    version="1.0.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.mount("/media/clips", StaticFiles(directory=str(CLIPS_DIR)), name="clips")
+app.mount("/media/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
+app.mount("/media/fonts", StaticFiles(directory=str(FONTS_DIR)), name="fonts")
+
+
+@app.on_event("startup")
+def _on_startup() -> None:
+    init_db()
+
+
+class UrlPreviewRequest(BaseModel):
+    url: str
+
+
+class CreateUrlTaskRequest(BaseModel):
+    url: str
+    title: Optional[str] = None
+    thumbnail_url: Optional[str] = None
+    caption_template: str = "hormozi"
+    crop_mode: str = "face_track"
+    clip_length: str = "auto"
+    resolution: str = "720p"
+    max_clips: int = 6
+    range_start: Optional[float] = None
+    range_end: Optional[float] = None
+    instructions: str = ""
+
+
+class RerenderClipRequest(BaseModel):
+    title: Optional[str] = None
+    start_sec: Optional[float] = None
+    end_sec: Optional[float] = None
+    words: Optional[List[Dict[str, Any]]] = None
+    template_id: Optional[str] = None
+    crop_mode: Optional[str] = None
+    manual_x_bias: Optional[float] = None
+    show_hook_title: Optional[bool] = None
+    include_captions: Optional[bool] = None
+    resolution: Optional[str] = None
+    font_override: Optional[str] = None
+    font_size_override: Optional[int] = None
+    position_y_override: Optional[float] = None
+    primary_color_override: Optional[str] = None
+    highlight_color_override: Optional[str] = None
+
+
+class ManualClipRequest(BaseModel):
+    title: str = "Corte Personalizado"
+    start_sec: float
+    end_sec: float
+    template_id: Optional[str] = None
+    crop_mode: Optional[str] = None
+    resolution: Optional[str] = None
+    show_hook_title: bool = True
+    include_captions: bool = True
+
+
+class PullOllamaRequest(BaseModel):
+    model: str = "llama3.2:3b"
+
+
+@app.get("/api/health")
+def api_health() -> Dict[str, Any]:
+    ollama = detect_ollama_status()
+    return {
+        "status": "ok",
+        "app": "ClipesWill",
+        "free_unlimited": True,
+        "ffmpeg_path": get_ffmpeg_exe(),
+        "ollama": ollama,
+        "settings": load_settings(),
+    }
+
+
+@app.get("/api/settings")
+def api_get_settings() -> Dict[str, Any]:
+    return {
+        "settings": load_settings(),
+        "ollama": detect_ollama_status(),
+    }
+
+
+@app.put("/api/settings")
+def api_update_settings(payload: Dict[str, Any]) -> Dict[str, Any]:
+    saved = save_settings(payload)
+    return {
+        "settings": saved,
+        "ollama": detect_ollama_status(saved.get("ollama_base_url")),
+    }
+
+
+@app.post("/api/ollama/start")
+def api_start_ollama() -> Dict[str, Any]:
+    st = ensure_ollama_running()
+    return {"ollama": st}
+
+
+@app.post("/api/ollama/pull")
+async def api_pull_ollama(req: PullOllamaRequest) -> Dict[str, Any]:
+    st = await asyncio.to_thread(ensure_ollama_running)
+    ollama_bin = Path("/Applications/Ollama.app/Contents/Resources/ollama")
+    if not ollama_bin.exists():
+        raise HTTPException(status_code=400, detail="Ollama.app não encontrado em /Applications.")
+
+    def _pull() -> None:
+        res = subprocess.run(
+            [str(ollama_bin), "pull", req.model],
+            capture_output=True,
+            text=True,
+            timeout=900,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(res.stderr or "Falha ao baixar modelo no Ollama.")
+
+    try:
+        await asyncio.to_thread(_pull)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    save_settings({"ollama_model": req.model})
+    return {"ollama": detect_ollama_status(st.get("base_url")), "pulled": req.model}
+
+
+@app.get("/api/templates")
+def api_list_templates() -> Dict[str, Any]:
+    return {
+        "templates": list(CAPTION_TEMPLATES.values()),
+        "fonts": list_fonts(),
+    }
+
+
+@app.post("/api/url/preview")
+async def api_preview_url(req: UrlPreviewRequest) -> Dict[str, Any]:
+    try:
+        meta = await asyncio.to_thread(fetch_url_metadata, req.url.strip())
+        return meta
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Não foi possível ler o link: {exc}") from exc
+
+
+@app.post("/api/tasks/url")
+def api_create_url_task(req: CreateUrlTaskRequest) -> Dict[str, Any]:
+    url = req.url.strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="Informe uma URL válida.")
+    task_id = uuid4().hex[:12]
+    task = create_task({
+        "id": task_id,
+        "title": req.title or url,
+        "source_type": "url",
+        "source_url": url,
+        "thumbnail_url": req.thumbnail_url or "",
+        "caption_template": req.caption_template,
+        "crop_mode": req.crop_mode,
+        "clip_length": req.clip_length,
+        "resolution": req.resolution,
+        "max_clips": max(1, min(15, req.max_clips)),
+        "range_start": req.range_start,
+        "range_end": req.range_end,
+        "instructions": req.instructions,
+    })
+    enqueue_task(task_id)
+    return task
+
+
+@app.post("/api/tasks/upload")
+async def api_create_upload_task(
+    file: UploadFile = File(...),
+    caption_template: str = Form("hormozi"),
+    crop_mode: str = Form("face_track"),
+    clip_length: str = Form("auto"),
+    resolution: str = Form("720p"),
+    max_clips: int = Form(6),
+    instructions: str = Form(""),
+) -> Dict[str, Any]:
+    filename = file.filename or "video.mp4"
+    ext = Path(filename).suffix.lower() or ".mp4"
+    if ext not in {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}:
+        raise HTTPException(status_code=400, detail="Formato não suportado. Envie MP4, MOV, MKV ou WEBM.")
+
+    task_id = uuid4().hex[:12]
+    dest_dir = UPLOADS_DIR / task_id
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest_path = dest_dir / f"source{ext}"
+
+    async with aiofiles.open(dest_path, "wb") as out_file:
+        while chunk := await file.read(1024 * 1024):
+            await out_file.write(chunk)
+
+    clean_title = Path(filename).stem.replace("_", " ").replace("-", " ").strip() or "Vídeo Enviado"
+    task = create_task({
+        "id": task_id,
+        "title": clean_title,
+        "source_type": "upload",
+        "source_path": str(dest_path),
+        "caption_template": caption_template,
+        "crop_mode": crop_mode,
+        "clip_length": clip_length,
+        "resolution": resolution,
+        "max_clips": max(1, min(15, int(max_clips))),
+        "instructions": instructions,
+    })
+    enqueue_task(task_id)
+    return task
+
+
+@app.get("/api/tasks")
+def api_list_tasks() -> Dict[str, Any]:
+    return {"tasks": list_tasks()}
+
+
+@app.get("/api/tasks/{task_id}")
+def api_get_task(task_id: str) -> Dict[str, Any]:
+    task = get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Projeto não encontrado.")
+    if task.get("source_path"):
+        sp = Path(task["source_path"])
+        if sp.exists():
+            try:
+                rel = sp.relative_to(UPLOADS_DIR)
+                task["source_video_url"] = f"/media/uploads/{rel.as_posix()}"
+            except ValueError:
+                pass
+            cached = load_cached_transcript(sp)
+            if cached:
+                task["transcript_lines"] = cached.get("lines") or []
+                task["language_code"] = cached.get("language_code") or ""
+    return task
+
+
+@app.delete("/api/tasks/{task_id}")
+def api_delete_task(task_id: str) -> Dict[str, Any]:
+    deleted = delete_task_row(task_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Projeto não encontrado.")
+    shutil.rmtree(UPLOADS_DIR / task_id, ignore_errors=True)
+    shutil.rmtree(CLIPS_DIR / task_id, ignore_errors=True)
+    return {"deleted": task_id}
+
+
+@app.get("/api/tasks/{task_id}/events")
+async def api_task_events(task_id: str):
+    task = get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Projeto não encontrado.")
+
+    loop = asyncio.get_running_loop()
+    queue = subscribe_task_events(task_id, loop)
+
+    async def _event_generator():
+        try:
+            initial = get_task(task_id)
+            if initial:
+                yield f"data: {json.dumps({'type': 'task_update', 'task': initial}, ensure_ascii=False)}\n\n"
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+                    t_state = event.get("task", {}).get("status")
+                    if t_state in ("completed", "error"):
+                        break
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            unsubscribe_task_events(task_id, queue)
+
+    return StreamingResponse(
+        _event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.get("/api/tasks/{task_id}/zip")
+def api_download_task_zip(task_id: str):
+    task = get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Projeto não encontrado.")
+    clips = task.get("clips") or []
+    if not clips:
+        raise HTTPException(status_code=400, detail="Nenhum clipe gerado ainda.")
+
+    mem_zip = BytesIO()
+    with zipfile.ZipFile(mem_zip, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for idx, clip in enumerate(clips):
+            mp4_path = CLIPS_DIR / clip["file_rel"]
+            if mp4_path.exists():
+                safe_name = "".join(c if c.isalnum() or c in " -_" else "" for c in clip["title"]).strip()[:45]
+                arcname = f"{idx + 1:02d}_{safe_name or 'corte'}.mp4"
+                zf.write(mp4_path, arcname=arcname)
+    mem_zip.seek(0)
+    return StreamingResponse(
+        mem_zip,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="clipeswill_{task_id}.zip"'},
+    )
+
+
+@app.post("/api/tasks/{task_id}/clips/manual")
+async def api_create_manual_clip(task_id: str, req: ManualClipRequest) -> Dict[str, Any]:
+    try:
+        clip = await asyncio.to_thread(create_manual_clip_sync, task_id, req.model_dump())
+        return clip
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/api/clips/{clip_id}/rerender")
+async def api_rerender_clip(clip_id: str, req: RerenderClipRequest) -> Dict[str, Any]:
+    updates = {k: v for k, v in req.model_dump().items() if v is not None}
+    try:
+        updated = await asyncio.to_thread(rerender_existing_clip_sync, clip_id, updates)
+        return updated
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.delete("/api/clips/{clip_id}")
+def api_delete_clip(clip_id: str) -> Dict[str, Any]:
+    existing = get_clip(clip_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Clipe não encontrado.")
+    mp4_path = CLIPS_DIR / existing["file_rel"]
+    mp4_path.unlink(missing_ok=True)
+    mp4_path.with_suffix(".ass").unlink(missing_ok=True)
+    mp4_path.with_suffix(".jpg").unlink(missing_ok=True)
+    delete_clip_row(clip_id)
+    return {"deleted": clip_id}
