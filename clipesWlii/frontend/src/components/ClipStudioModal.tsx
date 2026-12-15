@@ -378,13 +378,13 @@ export function ClipStudioModal({
                     {[
                       {
                         id: 'auto_opus',
-                        title: '✨ Auto OpusClip',
-                        desc: 'Detecta React/2 Rostos sozinho',
+                        title: '✨ Diretor Dinâmico',
+                        desc: 'Cima/Baixo + Tela Cheia nas pausas!',
                       },
                       {
                         id: 'split_top_bottom',
-                        title: '📱 Cima & Baixo',
-                        desc: 'Tela dividida + ajuste livre',
+                        title: '📱 Cima & Baixo Fixo',
+                        desc: 'Tela dividida o tempo todo + ajuste livre',
                       },
                       {
                         id: 'face_track',
@@ -412,6 +412,34 @@ export function ClipStudioModal({
                       </button>
                     ))}
                   </div>
+
+                  {cropMode === 'auto_opus' &&
+                    (clip.style?.last_layout?.segments?.length ?? 0) > 1 && (
+                      <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 space-y-2">
+                        <div className="text-xs font-bold text-emerald-300">
+                          🎬 Roteiro Automático de Câmeras ({clip.style.last_layout?.segments?.length} cenas detectadas):
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {clip.style.last_layout?.segments?.map((seg, idx) => (
+                            <span
+                              key={idx}
+                              className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                                seg.mode === 'split_top_bottom'
+                                  ? 'bg-sky-500/20 text-sky-200 border border-sky-400/30'
+                                  : 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
+                              }`}
+                            >
+                              {seg.start.toFixed(1)}s–{seg.end.toFixed(1)}s:{' '}
+                              {seg.mode === 'split_top_bottom'
+                                ? '📱 Cima & Baixo (React)'
+                                : seg.mode === 'split_blur'
+                                ? '🎬 16:9 Inteiro'
+                                : '🎯 Tela Cheia (Pausa/Comentário)'}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                   {/* Inspetor Visual 16:9 quando em Split ou Auto Opus */}
                   {(cropMode === 'split_top_bottom' || cropMode === 'auto_opus') && (

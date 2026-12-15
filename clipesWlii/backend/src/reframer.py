@@ -77,12 +77,13 @@ def _box_to_normalized(box: Dict[str, int], target_aspect: float, src_w: int, sr
 
 
 def _is_pip_candidate(cx_frac: float, cy_frac: float, area_frac: float) -> bool:
-    """Identifica se um rosto tem tamanho e posição compatíveis com câmera PiP/Facecam de react."""
-    if not (0.0048 <= area_frac <= 0.042):
+    """Identifica se um rosto tem tamanho e posição de câmera PiP/Facecam real (ignorando miniaturas no fundo)."""
+    if not (0.0060 <= area_frac <= 0.042):
         return False
-    in_horiz_edge = cx_frac < 0.28 or cx_frac > 0.72
-    in_vert_edge = cy_frac < 0.30 or cy_frac > 0.56
-    return in_horiz_edge or (in_vert_edge and area_frac <= 0.025)
+    in_corner_y = cy_frac < 0.25 or cy_frac > 0.55
+    in_far_x = cx_frac < 0.22 or cx_frac > 0.85
+    in_side_x = cx_frac < 0.30 or cx_frac > 0.70
+    return (in_side_x and in_corner_y) or in_far_x
 
 
 def _face_zoom_box(

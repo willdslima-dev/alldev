@@ -1,10 +1,9 @@
-"""Renderizador de Clipes 9:16 em Passe Único (Auto-Opus, Split-Screen Cima & Baixo, Face-Track e Cinema Blur).
+"""Renderizador de Clipes 9:16 com Diretor Multi-Cena Estilo OpusClip.
 
-Recursos estilo OpusClip:
-- Split-Screen Cima & Baixo (`vstack`) para Reacts (Conteúdo + Facecam) e Podcasts (Pessoa 1 + Pessoa 2)
-- Opção "16:9 Inteiro no Topo" para não cortar textos/imagens largas em vídeos de react
-- Posicionamento automático das legendas dinâmicas exatamente na divisa central (50%) quando em tela dividida
-- Sincronia palavra por palavra (karaoke pop, pílula Hormozi/TikTok, neon glow, fade) + Hook Title
+Alterna automaticamente DENTRO DO MESMO CORTE entre:
+- **Split-Screen Cima & Baixo** (enquanto o vídeo rola com facecam PiP ou há 2 pessoas) -> legendas na divisa (50%)
+- **Tela Cheia 9:16 no Criador** (quando ele pausa o vídeo ou corta para câmera cheia para comentar!) -> legendas no terço inferior (76%)
+- **Cinema Blur 16:9** (quando entra mapa, texto largo ou cena sem rosto)
 """
 
 from __future__ import annotations
@@ -178,6 +177,28 @@ def _balance_hook_lines(title: str, max_chars: int = 24) -> List[str]:
     return best
 
 
+def _resolve_chunk_y_px(
+    chunk_mid_sec: float,
+    video_height: int,
+    default_y_frac: float,
+    position_y_override: Optional[float],
+    auto_seam_y: Optional[float],
+    caption_zones: Optional[List[Dict[str, float]]],
+) -> int:
+    if position_y_override is not None:
+        return int(video_height * max(0.12, min(0.90, float(position_y_override))))
+    if caption_zones:
+        for z in caption_zones:
+            if float(z["start"]) - 0.05 <= chunk_mid_sec <= float(z["end"]) + 0.05:
+                y_frac = float(z["y_frac"])
+                if abs(y_frac - 0.77) < 0.02:
+                    y_frac = default_y_frac
+                return int(video_height * max(0.12, min(0.90, y_frac)))
+    if auto_seam_y is not None:
+        return int(video_height * max(0.12, min(0.90, float(auto_seam_y))))
+    return int(video_height * max(0.12, min(0.90, default_y_frac)))
+
+
 def generate_ass_file(
     output_ass_path: Path,
     *,
@@ -193,10 +214,11 @@ def generate_ass_file(
     font_size_override: Optional[int] = None,
     position_y_override: Optional[float] = None,
     auto_seam_y: Optional[float] = None,
+    caption_zones: Optional[List[Dict[str, float]]] = None,
     primary_color_override: Optional[str] = None,
     highlight_color_override: Optional[str] = None,
 ) -> bool:
-    """Gera o arquivo `.ass` completo com estilos de legenda dinâmica + Hook Title."""
+    """Gera `.ass` com legendas que se movem dinamicamente entre a divisa (50%) e o terço inferior (76%) conforme a cena."""
     tpl = get_template(template_id)
     font_file = font_override or tpl.get("font_file")
     base_size = int(font_size_override or tpl.get("font_size", 32))
@@ -225,20 +247,11 @@ def generate_ass_file(
     style_outline = back_col if border_style == 3 else stroke_col
     style_bord = max(outline_px, font_px // 6) if border_style == 3 else outline_px
 
-    # Se estiver em Split-Screen e o usuário não forçou Y manual, posiciona bem na divisa central estilo OpusClip!
-    if position_y_override is not None:
-        pos_y_frac = float(position_y_override)
-    elif auto_seam_y is not None:
-        pos_y_frac = float(auto_seam_y)
-    else:
-        pos_y_frac = float(tpl.get("position_y", 0.76))
-
-    pos_y_frac = max(0.12, min(0.90, pos_y_frac))
+    default_y_frac = float(tpl.get("position_y", 0.76))
     center_x = video_width // 2
-    center_y = int(video_height * pos_y_frac)
 
     hook_px = min(80, max(font_px + 2, int(round(font_px * 1.12))))
-    hook_margin_v = max(54, int(video_height * (0.06 if auto_seam_y is not None else 0.09)))
+    hook_margin_v = max(54, int(video_height * 0.06))
     hook_outline_px = max(4, round(hook_px * 0.09))
 
     header = f"""[Script Info]
@@ -304,6 +317,16 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     chunk_end = next_start
             else:
                 chunk_end = min(clip_duration, max(raw_end, float(chunk_words[0]["start"]) + 0.45))
+
+            chunk_mid = (float(chunk_words[0]["start"]) + raw_end) * 0.5
+            center_y = _resolve_chunk_y_px(
+                chunk_mid,
+                video_height=video_height,
+                default_y_frac=default_y_frac,
+                position_y_override=position_y_override,
+                auto_seam_y=auto_seam_y,
+                caption_zones=caption_zones,
+            )
 
             s_pct = max(55, round(100 * c_scale))
             s_small = max(50, round(92 * c_scale))
@@ -382,6 +405,69 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     return True
 
 
+def _build_dynamic_timeline_filter_complex(
+    segments: List[Dict[str, Any]],
+    *,
+    out_w: int,
+    out_h: int,
+    th_out: int,
+    bh_out: int,
+    top_fit_16_9: bool,
+    ass_filter: str,
+) -> str:
+    """Constrói filter_complex de múltiplos cortes de câmera (Split-Screen <-> Tela Cheia) num único passe."""
+    n = len(segments)
+    split_outs = "".join(f"[s{i}]" for i in range(n))
+    parts: List[str] = [f"[0:v]split={n}{split_outs}"]
+
+    for i, seg in enumerate(segments):
+        st = max(0.0, float(seg["start"]))
+        en = max(st + 0.08, float(seg["end"]))
+        mode = seg["mode"]
+        parts.append(f"[s{i}]trim=start={st:.3f}:end={en:.3f},setpts=PTS-STARTPTS[tr{i}]")
+
+        if mode == "split_top_bottom":
+            tb = seg["top_box"]
+            bb = seg["bot_box"]
+            if top_fit_16_9:
+                parts.append(
+                    f"[tr{i}]split=3[vt_bg{i}][vt_fg{i}][vb{i}];"
+                    f"[vt_bg{i}]crop={tb['w']}:{tb['h']}:{tb['x']}:{tb['y']},scale={out_w}:{th_out}:flags=fast_bilinear,boxblur=20:3,eq=brightness=-0.12[tbg{i}];"
+                    f"[vt_fg{i}]scale={out_w}:{th_out}:force_original_aspect_ratio=decrease:flags=lanczos[tfg{i}];"
+                    f"[tbg{i}][tfg{i}]overlay=(W-w)/2:(H-h)/2,setsar=1[top{i}];"
+                    f"[vb{i}]crop={bb['w']}:{bb['h']}:{bb['x']}:{bb['y']},scale={out_w}:{bh_out}:flags=lanczos,setsar=1[bot{i}];"
+                    f"[top{i}][bot{i}]vstack=inputs=2,"
+                    f"drawbox=x=0:y={max(0, th_out - 2)}:w={out_w}:h=4:color=black@0.85:t=fill,"
+                    f"fps=30,format=yuv420p,setsar=1[vseg{i}]"
+                )
+            else:
+                parts.append(
+                    f"[tr{i}]split=2[vt{i}][vb{i}];"
+                    f"[vt{i}]crop={tb['w']}:{tb['h']}:{tb['x']}:{tb['y']},scale={out_w}:{th_out}:flags=lanczos,setsar=1[top{i}];"
+                    f"[vb{i}]crop={bb['w']}:{bb['h']}:{bb['x']}:{bb['y']},scale={out_w}:{bh_out}:flags=lanczos,setsar=1[bot{i}];"
+                    f"[top{i}][bot{i}]vstack=inputs=2,"
+                    f"drawbox=x=0:y={max(0, th_out - 2)}:w={out_w}:h=4:color=black@0.85:t=fill,"
+                    f"fps=30,format=yuv420p,setsar=1[vseg{i}]"
+                )
+        elif mode == "split_blur":
+            bx = seg["box"]
+            parts.append(
+                f"[tr{i}]split=2[vbg{i}][vfg{i}];"
+                f"[vbg{i}]crop={bx['w']}:{bx['h']}:{bx['x']}:{bx['y']},scale={out_w}:{out_h}:flags=fast_bilinear,boxblur=24:4,eq=brightness=-0.10:saturation=1.15[bg{i}];"
+                f"[vfg{i}]scale={out_w}:-2:flags=lanczos[fg{i}];"
+                f"[bg{i}][fg{i}]overlay=(W-w)/2:(H-h)/2,fps=30,format=yuv420p,setsar=1[vseg{i}]"
+            )
+        else:
+            bx = seg["box"]
+            parts.append(
+                f"[tr{i}]crop={bx['w']}:{bx['h']}:{bx['x']}:{bx['y']},scale={out_w}:{out_h}:flags=lanczos,fps=30,format=yuv420p,setsar=1[vseg{i}]"
+            )
+
+    concat_ins = "".join(f"[vseg{i}]" for i in range(n))
+    parts.append(f"{concat_ins}concat=n={n}:v=1:a=0,setpts=PTS-STARTPTS{ass_filter}[vout]")
+    return ";".join(parts)
+
+
 def render_vertical_clip(
     source_video: Path,
     output_mp4: Path,
@@ -408,7 +494,7 @@ def render_vertical_clip(
     primary_color_override: Optional[str] = None,
     highlight_color_override: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Renderiza um corte vertical 9:16 completo (Auto-Opus, Split Cima/Baixo, Face-Track ou Blur)."""
+    """Renderiza um corte vertical 9:16 completo com suporte a Diretor Dinâmico Multi-Cena."""
     output_mp4.parent.mkdir(parents=True, exist_ok=True)
     meta = probe_video(source_video)
     duration = max(0.5, float(end_sec) - float(start_sec))
@@ -433,6 +519,7 @@ def render_vertical_clip(
 
     resolved_mode = layout["resolved_mode"]
     auto_seam_y = layout.get("recommended_caption_y")
+    caption_zones = layout.get("caption_zones")
 
     ass_path = output_mp4.with_suffix(".ass")
     has_ass = generate_ass_file(
@@ -449,6 +536,7 @@ def render_vertical_clip(
         font_size_override=font_size_override,
         position_y_override=position_y_override,
         auto_seam_y=auto_seam_y,
+        caption_zones=caption_zones,
         primary_color_override=primary_color_override,
         highlight_color_override=highlight_color_override,
     )
@@ -459,14 +547,24 @@ def render_vertical_clip(
 
     tmp_mp4 = output_mp4.with_name(f".{output_mp4.stem}.tmp.mp4")
 
-    if resolved_mode == "split_top_bottom":
+    if resolved_mode == "dynamic_timeline":
+        filter_complex = _build_dynamic_timeline_filter_complex(
+            layout["segments"],
+            out_w=out_w,
+            out_h=out_h,
+            th_out=int(layout["top_out_h"]),
+            bh_out=int(layout["bot_out_h"]),
+            top_fit_16_9=bool(top_fit_16_9),
+            ass_filter=ass_filter,
+        )
+        vf_args = ["-filter_complex", filter_complex, "-map", "[vout]"]
+    elif resolved_mode == "split_top_bottom":
         tb = layout["top_box"]
         bb = layout["bot_box"]
         th_out = int(layout["top_out_h"])
         bh_out = int(layout["bot_out_h"])
 
         if top_fit_16_9:
-            # Quadro 16:9 inteiro encaixado na metade de cima sobre fundo desfocado + close-up embaixo
             filter_complex = (
                 f"[0:v]split=3[vt_bg][vt_fg][vb];"
                 f"[vt_bg]crop={tb['w']}:{tb['h']}:{tb['x']}:{tb['y']},scale={out_w}:{th_out}:flags=fast_bilinear,boxblur=20:3,eq=brightness=-0.12[tbg];"

@@ -107,7 +107,7 @@ export function TaskDetailView({ taskId, templates, fonts, onBack }: Props) {
     setRestylingAll(true);
     try {
       const updated = await restyleAllTaskClips(task.id, {
-        crop_mode: 'split_top_bottom',
+        crop_mode: 'auto_opus',
         top_fit_16_9: batchTopFit169,
       });
       setTask((prev) => ({
@@ -336,8 +336,8 @@ export function TaskDetailView({ taskId, templates, fonts, onBack }: Props) {
                   <Layers className="h-3.5 w-3.5" />
                 )}
                 {restylingAll
-                  ? 'Convertendo cortes p/ Cima & Baixo...'
-                  : 'Aplicar Cima & Baixo (OpusClip) em Todos'}
+                  ? 'Aplicando Diretor Inteligente nos cortes...'
+                  : '✨ Aplicar Diretor Inteligente (Cima/Baixo + Tela Cheia nas Pausas)'}
               </button>
             </div>
           )}
@@ -379,11 +379,18 @@ export function TaskDetailView({ taskId, templates, fonts, onBack }: Props) {
                         {formatSeconds(clip.start_sec)} – {formatSeconds(clip.end_sec)} (
                         {clip.duration.toFixed(0)}s)
                       </span>
-                      {clip.virality?.hook_type && (
-                        <span className="rounded bg-zinc-800 px-2 py-0.5 uppercase tracking-wider text-[10px] text-zinc-300">
-                          {clip.virality.hook_type}
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1.5">
+                        {(clip.style?.last_layout?.shot_count ?? 0) > 1 && (
+                          <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300 border border-emerald-500/25">
+                            {clip.style.last_layout?.shot_count} cenas auto
+                          </span>
+                        )}
+                        {clip.virality?.hook_type && (
+                          <span className="rounded bg-zinc-800 px-2 py-0.5 uppercase tracking-wider text-[10px] text-zinc-300">
+                            {clip.virality.hook_type}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <h3 className="text-sm font-bold leading-snug text-white">

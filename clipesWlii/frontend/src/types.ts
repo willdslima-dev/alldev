@@ -11,6 +11,13 @@ export interface SplitNormBox {
   zoom: number;
 }
 
+export interface DynamicShotSegment {
+  start: number;
+  end: number;
+  mode: string;
+  reason?: string;
+}
+
 export interface LayoutPlanInfo {
   resolved_mode: string;
   sub_kind?: string;
@@ -24,6 +31,8 @@ export interface LayoutPlanInfo {
   top_fit_16_9?: boolean;
   recommended_caption_y?: number | null;
   faces_found?: number;
+  shot_count?: number;
+  segments?: DynamicShotSegment[];
 }
 
 export interface ViralityBreakdown {
