@@ -1,3 +1,17 @@
+import {
+  createBrowserUploadTask,
+  DEFAULT_BROWSER_SETTINGS,
+  deleteBrowserClip,
+  deleteBrowserTask,
+  FALLBACK_FONTS,
+  FALLBACK_TEMPLATES,
+  getBrowserClipLayoutPlan,
+  getBrowserClipSourceFrame,
+  getBrowserTask,
+  listBrowserTasks,
+  rerenderBrowserClip,
+  subscribeBrowserTask,
+} from './browserEngine';
 import type {
   AppSettings,
   CaptionTemplate,
@@ -8,6 +22,54 @@ import type {
   OllamaStatus,
   TaskItem,
 } from './types';
+
+const API_URL_STORAGE_KEY = 'clipeswill_api_url';
+let _backendConnected = false;
+
+export function getConfiguredApiBase(): string {
+  const saved = (localStorage.getItem(API_URL_STORAGE_KEY) || '').trim();
+  if (saved) return saved.replace(/\/+$/, '');
+  const host = window.location.hostname;
+  if (host === 'localhost' || host === '127.0.0.1') {
+    return '';
+  }
+  // Quando aberto pelo GitHub Pages (*.github.io), tenta conectar automaticamente ao motor local do Mac!
+  return 'http://127.0.0.1:8000';
+}
+
+export function setConfiguredApiBase(url: string) {
+  const clean = url.trim().replace(/\/+$/, '');
+  if (!clean) {
+    localStorage.removeItem(API_URL_STORAGE_KEY);
+  } else {
+    localStorage.setItem(API_URL_STORAGE_KEY, clean);
+  }
+}
+
+export function isBackendOnline(): boolean {
+  return _backendConnected;
+}
+
+export function resolveApiUrl(path: string): string {
+  if (!path) return path;
+  if (
+    path.startsWith('http://') ||
+    path.startsWith('https://') ||
+    path.startsWith('blob:') ||
+    path.startsWith('data:')
+  ) {
+    return path;
+  }
+  const base = getConfiguredApiBase();
+  return `${base}${path.startsWith('/') ? '' : '/'}${path}`;
+}
+
+export function resolveClipSourceFrameUrl(clipId: string): string {
+  if (!_backendConnected) {
+    return getBrowserClipSourceFrame(clipId) || '';
+  }
+  return resolveApiUrl(`/api/clips/${clipId}/source-frame`);
+}
 
 async function checkJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
@@ -23,25 +85,76 @@ async function checkJson<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export async function fetchHealth() {
-  const res = await fetch('/api/health');
-  return checkJson<{
-    status: string;
-    app: string;
-    free_unlimited: boolean;
-    ffmpeg_path: string;
-    ollama: OllamaStatus;
-    settings: AppSettings;
-  }>(res);
+function normalizeTaskMediaUrls(task: TaskItem): TaskItem {
+  return {
+    ...task,
+    thumbnail_url: task.thumbnail_url ? resolveApiUrl(task.thumbnail_url) : '',
+    source_video_url: task.source_video_url ? resolveApiUrl(task.source_video_url) : undefined,
+    clips: (task.clips || []).map((c) => ({
+      ...c,
+      video_url: resolveApiUrl(c.video_url),
+      thumbnail_url: c.thumbnail_url ? resolveApiUrl(c.thumbnail_url) : '',
+    })),
+  };
 }
 
-export async function fetchTemplates() {
-  const res = await fetch('/api/templates');
-  return checkJson<{ templates: CaptionTemplate[]; fonts: FontItem[] }>(res);
+export async function fetchHealth() {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 2500);
+    const res = await fetch(resolveApiUrl('/api/health'), { signal: ctrl.signal });
+    clearTimeout(timer);
+    const data = await checkJson<{
+      status: string;
+      app: string;
+      free_unlimited: boolean;
+      ffmpeg_path: string;
+      ollama: OllamaStatus;
+      settings: AppSettings;
+    }>(res);
+    _backendConnected = true;
+    return { ...data, backendOnline: true };
+  } catch {
+    _backendConnected = false;
+    return {
+      status: 'browser_only',
+      app: 'ClipesWill Web',
+      free_unlimited: true,
+      ffmpeg_path: 'browser-canvas',
+      ollama: {
+        installed: false,
+        running: false,
+        models: [],
+        base_url: 'http://localhost:11434',
+      },
+      settings: DEFAULT_BROWSER_SETTINGS,
+      backendOnline: false,
+    };
+  }
+}
+
+export async function fetchTemplates(): Promise<{
+  templates: CaptionTemplate[];
+  fonts: FontItem[];
+}> {
+  if (!_backendConnected) {
+    return { templates: FALLBACK_TEMPLATES, fonts: FALLBACK_FONTS };
+  }
+  try {
+    const res = await fetch(resolveApiUrl('/api/templates'));
+    return await checkJson<{ templates: CaptionTemplate[]; fonts: FontItem[] }>(res);
+  } catch {
+    return { templates: FALLBACK_TEMPLATES, fonts: FALLBACK_FONTS };
+  }
 }
 
 export async function previewUrl(url: string) {
-  const res = await fetch('/api/url/preview', {
+  if (!_backendConnected) {
+    throw new Error(
+      'Links do YouTube exigem o Motor Local ligado (./iniciar.sh no Mac ou URL de Túnel em "IA & Voz"). No modo GitHub Pages puro, use a aba "Arquivo do Mac" para cortar vídeos direto no navegador!',
+    );
+  }
+  const res = await fetch(resolveApiUrl('/api/url/preview'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url }),
@@ -69,40 +182,93 @@ export async function createUrlTask(payload: {
   range_end?: number | null;
   instructions: string;
 }) {
-  const res = await fetch('/api/tasks/url', {
+  if (!_backendConnected) {
+    throw new Error(
+      'Para baixar do YouTube/Twitch/Kick no GitHub Pages, deixe o "./iniciar.sh" rodando no seu Mac (ou informe um túnel em "IA & Voz"), ou envie um vídeo local na aba "Arquivo do Mac"!',
+    );
+  }
+  const res = await fetch(resolveApiUrl('/api/tasks/url'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  return checkJson<TaskItem>(res);
+  const t = await checkJson<TaskItem>(res);
+  return normalizeTaskMediaUrls(t);
 }
 
 export async function createUploadTask(formData: FormData) {
-  const res = await fetch('/api/tasks/upload', {
+  if (!_backendConnected) {
+    return createBrowserUploadTask(formData);
+  }
+  const res = await fetch(resolveApiUrl('/api/tasks/upload'), {
     method: 'POST',
     body: formData,
   });
-  return checkJson<TaskItem>(res);
+  const t = await checkJson<TaskItem>(res);
+  return normalizeTaskMediaUrls(t);
 }
 
-export async function fetchTasks() {
-  const res = await fetch('/api/tasks');
-  return checkJson<{ tasks: TaskItem[] }>(res);
+export async function fetchTasks(): Promise<{ tasks: TaskItem[] }> {
+  if (!_backendConnected) {
+    return { tasks: listBrowserTasks() };
+  }
+  try {
+    const res = await fetch(resolveApiUrl('/api/tasks'));
+    const data = await checkJson<{ tasks: TaskItem[] }>(res);
+    return {
+      tasks: [
+        ...data.tasks.map(normalizeTaskMediaUrls),
+        ...listBrowserTasks(),
+      ],
+    };
+  } catch {
+    return { tasks: listBrowserTasks() };
+  }
 }
 
-export async function fetchTask(taskId: string) {
-  const res = await fetch(`/api/tasks/${taskId}`);
-  return checkJson<TaskItem>(res);
+export async function fetchTask(taskId: string): Promise<TaskItem> {
+  const localBrowser = getBrowserTask(taskId);
+  if (localBrowser) return localBrowser;
+
+  const res = await fetch(resolveApiUrl(`/api/tasks/${taskId}`));
+  const t = await checkJson<TaskItem>(res);
+  return normalizeTaskMediaUrls(t);
+}
+
+export function openTaskProgressStream(
+  taskId: string,
+  onTaskUpdate: (t: TaskItem) => void,
+): () => void {
+  if (getBrowserTask(taskId) || !_backendConnected) {
+    return subscribeBrowserTask(taskId, onTaskUpdate);
+  }
+  const es = new EventSource(resolveApiUrl(`/api/tasks/${taskId}/events`));
+  es.onmessage = (ev) => {
+    try {
+      const data = JSON.parse(ev.data);
+      if (data?.task) {
+        onTaskUpdate(normalizeTaskMediaUrls(data.task));
+      }
+    } catch {
+      // ignore
+    }
+  };
+  return () => es.close();
 }
 
 export async function deleteTask(taskId: string) {
-  const res = await fetch(`/api/tasks/${taskId}`, { method: 'DELETE' });
+  if (getBrowserTask(taskId)) {
+    deleteBrowserTask(taskId);
+    return { deleted: taskId };
+  }
+  const res = await fetch(resolveApiUrl(`/api/tasks/${taskId}`), { method: 'DELETE' });
   return checkJson<{ deleted: string }>(res);
 }
 
 export async function retryTask(taskId: string) {
-  const res = await fetch(`/api/tasks/${taskId}/retry`, { method: 'POST' });
-  return checkJson<TaskItem>(res);
+  const res = await fetch(resolveApiUrl(`/api/tasks/${taskId}/retry`), { method: 'POST' });
+  const t = await checkJson<TaskItem>(res);
+  return normalizeTaskMediaUrls(t);
 }
 
 export async function fetchClipLayoutPlan(
@@ -110,11 +276,16 @@ export async function fetchClipLayoutPlan(
   cropMode: CropMode = 'split_top_bottom',
   swapSplit = false,
 ) {
+  if (!_backendConnected || !clipId) {
+    return getBrowserClipLayoutPlan(clipId);
+  }
   const params = new URLSearchParams({
     crop_mode: cropMode,
     swap_split: String(swapSplit),
   });
-  const res = await fetch(`/api/clips/${clipId}/layout-plan?${params.toString()}`);
+  const res = await fetch(
+    resolveApiUrl(`/api/clips/${clipId}/layout-plan?${params.toString()}`),
+  );
   return checkJson<LayoutPlanInfo>(res);
 }
 
@@ -127,21 +298,38 @@ export async function restyleAllTaskClips(
     template_id?: string;
   },
 ) {
-  const res = await fetch(`/api/tasks/${taskId}/restyle-all`, {
+  if (getBrowserTask(taskId) || !_backendConnected) {
+    const bt = getBrowserTask(taskId);
+    if (!bt) throw new Error('Projeto não encontrado.');
+    for (const c of bt.clips || []) {
+      await rerenderBrowserClip(c.id, payload);
+    }
+    return getBrowserTask(taskId)!;
+  }
+  const res = await fetch(resolveApiUrl(`/api/tasks/${taskId}/restyle-all`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  return checkJson<TaskItem>(res);
+  const t = await checkJson<TaskItem>(res);
+  return normalizeTaskMediaUrls(t);
 }
 
 export async function rerenderClip(clipId: string, payload: Record<string, unknown>) {
-  const res = await fetch(`/api/clips/${clipId}/rerender`, {
+  if (!_backendConnected) {
+    return rerenderBrowserClip(clipId, payload);
+  }
+  const res = await fetch(resolveApiUrl(`/api/clips/${clipId}/rerender`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  return checkJson<ClipItem>(res);
+  const c = await checkJson<ClipItem>(res);
+  return {
+    ...c,
+    video_url: resolveApiUrl(c.video_url),
+    thumbnail_url: c.thumbnail_url ? resolveApiUrl(c.thumbnail_url) : '',
+  };
 }
 
 export async function createManualClip(
@@ -157,26 +345,47 @@ export async function createManualClip(
     include_captions?: boolean;
   },
 ) {
-  const res = await fetch(`/api/tasks/${taskId}/clips/manual`, {
+  const res = await fetch(resolveApiUrl(`/api/tasks/${taskId}/clips/manual`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  return checkJson<ClipItem>(res);
+  const c = await checkJson<ClipItem>(res);
+  return {
+    ...c,
+    video_url: resolveApiUrl(c.video_url),
+    thumbnail_url: c.thumbnail_url ? resolveApiUrl(c.thumbnail_url) : '',
+  };
 }
 
 export async function deleteClip(clipId: string) {
-  const res = await fetch(`/api/clips/${clipId}`, { method: 'DELETE' });
+  if (!_backendConnected) {
+    deleteBrowserClip(clipId);
+    return { deleted: clipId };
+  }
+  const res = await fetch(resolveApiUrl(`/api/clips/${clipId}`), { method: 'DELETE' });
   return checkJson<{ deleted: string }>(res);
 }
 
 export async function fetchSettings() {
-  const res = await fetch('/api/settings');
+  if (!_backendConnected) {
+    return {
+      settings: DEFAULT_BROWSER_SETTINGS,
+      ollama: { installed: false, running: false, models: [], base_url: '' },
+    };
+  }
+  const res = await fetch(resolveApiUrl('/api/settings'));
   return checkJson<{ settings: AppSettings; ollama: OllamaStatus }>(res);
 }
 
 export async function updateSettings(payload: Partial<AppSettings>) {
-  const res = await fetch('/api/settings', {
+  if (!_backendConnected) {
+    return {
+      settings: { ...DEFAULT_BROWSER_SETTINGS, ...payload },
+      ollama: { installed: false, running: false, models: [], base_url: '' },
+    };
+  }
+  const res = await fetch(resolveApiUrl('/api/settings'), {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -185,12 +394,12 @@ export async function updateSettings(payload: Partial<AppSettings>) {
 }
 
 export async function startOllama() {
-  const res = await fetch('/api/ollama/start', { method: 'POST' });
+  const res = await fetch(resolveApiUrl('/api/ollama/start'), { method: 'POST' });
   return checkJson<{ ollama: OllamaStatus }>(res);
 }
 
 export async function pullOllamaModel(model: string) {
-  const res = await fetch('/api/ollama/pull', {
+  const res = await fetch(resolveApiUrl('/api/ollama/pull'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ model }),
