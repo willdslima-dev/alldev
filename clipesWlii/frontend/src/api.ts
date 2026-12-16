@@ -404,6 +404,47 @@ export async function pullOllamaModel(model: string) {
   return checkJson<{ ollama: OllamaStatus; pulled: string }>(res);
 }
 
+export async function fetchCloneStatus() {
+  const res = await fetch(resolveApiUrl('/api/clone/status'));
+  return checkJson<{
+    voice: { installed: boolean; model: string; device: string; message: string };
+    video: { mode: string; lip_sync: boolean; message: string };
+  }>(res);
+}
+
+export async function generateClonedVoice(formData: FormData) {
+  const res = await fetch(resolveApiUrl('/api/clone/voice'), {
+    method: 'POST',
+    body: formData,
+  });
+  const result = await checkJson<{
+    id: string;
+    audio_url: string;
+    engine: string;
+    language: string;
+  }>(res);
+  return { ...result, audio_url: resolveApiUrl(result.audio_url) };
+}
+
+export async function generatePortraitVideo(formData: FormData) {
+  const res = await fetch(resolveApiUrl('/api/clone/video'), {
+    method: 'POST',
+    body: formData,
+  });
+  const result = await checkJson<{
+    id: string;
+    audio_url: string;
+    video_url: string;
+    engine: string;
+    lip_sync: boolean;
+  }>(res);
+  return {
+    ...result,
+    audio_url: resolveApiUrl(result.audio_url),
+    video_url: resolveApiUrl(result.video_url),
+  };
+}
+
 export function formatSeconds(sec: number): string {
   const s = Math.max(0, Math.floor(sec || 0));
   const h = Math.floor(s / 3600);

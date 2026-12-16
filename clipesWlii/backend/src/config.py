@@ -19,11 +19,13 @@ DATA_DIR = PROJECT_ROOT / "data"
 UPLOADS_DIR = DATA_DIR / "uploads"
 CLIPS_DIR = DATA_DIR / "clips"
 CACHE_DIR = DATA_DIR / "cache"
+GENERATED_DIR = DATA_DIR / "generated"
+VOICE_WORK_DIR = DATA_DIR / "voice_work"
 DB_PATH = DATA_DIR / "clipeswill.db"
 SETTINGS_PATH = DATA_DIR / "settings.json"
 FONTS_DIR = BACKEND_DIR / "fonts"
 
-for _folder in (DATA_DIR, UPLOADS_DIR, CLIPS_DIR, CACHE_DIR, FONTS_DIR):
+for _folder in (DATA_DIR, UPLOADS_DIR, CLIPS_DIR, CACHE_DIR, GENERATED_DIR, VOICE_WORK_DIR, FONTS_DIR):
     _folder.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_SETTINGS: Dict[str, Any] = {

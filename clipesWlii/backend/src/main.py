@@ -20,7 +20,16 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .ai_analyzer import detect_ollama_status, ensure_ollama_running
-from .config import CLIPS_DIR, FONTS_DIR, PROJECT_ROOT, UPLOADS_DIR, load_settings, save_settings
+from .config import (
+    CLIPS_DIR,
+    FONTS_DIR,
+    GENERATED_DIR,
+    PROJECT_ROOT,
+    UPLOADS_DIR,
+    VOICE_WORK_DIR,
+    load_settings,
+    save_settings,
+)
 from .db import (
     create_task,
     delete_clip_row,
@@ -36,6 +45,7 @@ from .ffmpeg_utils import get_ffmpeg_exe, run_ffmpeg
 from .reframer import plan_clip_layout
 from .templates import CAPTION_TEMPLATES, list_fonts
 from .transcriber import load_cached_transcript
+from .voice_generation import render_portrait_video, synthesize_voice, voice_engine_status
 from .worker import (
     create_manual_clip_sync,
     enqueue_task,
@@ -78,6 +88,7 @@ async def _allow_private_network_access(request: Request, call_next):
 app.mount("/media/clips", StaticFiles(directory=str(CLIPS_DIR)), name="clips")
 app.mount("/media/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
 app.mount("/media/fonts", StaticFiles(directory=str(FONTS_DIR)), name="fonts")
+app.mount("/media/generated", StaticFiles(directory=str(GENERATED_DIR)), name="generated")
 
 
 @app.on_event("startup")
@@ -148,6 +159,51 @@ class PullOllamaRequest(BaseModel):
     model: str = "llama3.2:3b"
 
 
+def _validate_clone_inputs(text: str, language: str) -> str:
+    clean_text = text.strip()
+    if not clean_text:
+        raise HTTPException(status_code=400, detail="Digite o texto que será falado.")
+    if len(clean_text) > 2500:
+        raise HTTPException(status_code=400, detail="O texto deve ter no máximo 2.500 caracteres.")
+    if language not in {"pt", "en", "es"}:
+        raise HTTPException(status_code=400, detail="Idioma não suportado. Escolha português, inglês ou espanhol.")
+    return clean_text
+
+
+async def _save_clone_upload(
+    upload: UploadFile,
+    destination: Path,
+    allowed_extensions: set[str],
+    max_bytes: int,
+    label: str,
+) -> Path:
+    extension = Path(upload.filename or "").suffix.lower()
+    if extension not in allowed_extensions:
+        raise HTTPException(status_code=400, detail=f"Formato de {label} não suportado.")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    size = 0
+    async with aiofiles.open(destination, "wb") as target:
+        while chunk := await upload.read(1024 * 1024):
+            size += len(chunk)
+            if size > max_bytes:
+                raise HTTPException(status_code=413, detail=f"{label.capitalize()} excede o limite permitido.")
+            await target.write(chunk)
+    if size == 0:
+        destination.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=f"O arquivo de {label} está vazio.")
+    return destination
+
+
+def _validate_portrait_image(path: Path) -> None:
+    try:
+        from PIL import Image
+
+        with Image.open(path) as image:
+            image.verify()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Não foi possível ler a foto enviada.") from exc
+
+
 @app.get("/api/health")
 def api_health() -> Dict[str, Any]:
     ollama = detect_ollama_status()
@@ -158,6 +214,106 @@ def api_health() -> Dict[str, Any]:
         "ffmpeg_path": get_ffmpeg_exe(),
         "ollama": ollama,
         "settings": load_settings(),
+    }
+
+
+@app.get("/api/clone/status")
+def api_clone_status() -> Dict[str, Any]:
+    return {
+        "voice": voice_engine_status(),
+        "video": {
+            "mode": "portrait_with_voice",
+            "lip_sync": False,
+            "message": "O vídeo usa a foto enviada com movimento suave e a voz gerada.",
+        },
+    }
+
+
+@app.post("/api/clone/voice")
+async def api_clone_voice(
+    reference_audio: UploadFile = File(...),
+    text: str = Form(...),
+    language: str = Form("pt"),
+    consent: bool = Form(...),
+) -> Dict[str, Any]:
+    if not consent:
+        raise HTTPException(status_code=400, detail="Confirme que tem autorização para usar esta voz.")
+    clean_text = _validate_clone_inputs(text, language)
+    generation_id = uuid4().hex[:12]
+    work_dir = VOICE_WORK_DIR / generation_id
+    try:
+        audio_path = await _save_clone_upload(
+            reference_audio,
+            work_dir / f"reference{Path(reference_audio.filename or '').suffix.lower()}",
+            {".wav", ".mp3", ".m4a", ".ogg", ".flac"},
+            20 * 1024 * 1024,
+            "áudio de referência",
+        )
+        output_path = GENERATED_DIR / generation_id / "voice.wav"
+        await asyncio.to_thread(synthesize_voice, audio_path, clean_text, language, output_path)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        await reference_audio.close()
+    return {
+        "id": generation_id,
+        "audio_url": f"/media/generated/{generation_id}/voice.wav",
+        "engine": "XTTS-v2",
+        "language": language,
+    }
+
+
+@app.post("/api/clone/video")
+async def api_clone_video(
+    portrait: UploadFile = File(...),
+    reference_audio: UploadFile = File(...),
+    text: str = Form(...),
+    language: str = Form("pt"),
+    consent: bool = Form(...),
+) -> Dict[str, Any]:
+    if not consent:
+        raise HTTPException(status_code=400, detail="Confirme que tem autorização para usar esta voz e imagem.")
+    clean_text = _validate_clone_inputs(text, language)
+    generation_id = uuid4().hex[:12]
+    work_dir = VOICE_WORK_DIR / generation_id
+    try:
+        image_path = await _save_clone_upload(
+            portrait,
+            work_dir / f"portrait{Path(portrait.filename or '').suffix.lower()}",
+            {".jpg", ".jpeg", ".png", ".webp"},
+            15 * 1024 * 1024,
+            "imagem",
+        )
+        _validate_portrait_image(image_path)
+        audio_path = await _save_clone_upload(
+            reference_audio,
+            work_dir / f"reference{Path(reference_audio.filename or '').suffix.lower()}",
+            {".wav", ".mp3", ".m4a", ".ogg", ".flac"},
+            20 * 1024 * 1024,
+            "áudio de referência",
+        )
+        output_dir = GENERATED_DIR / generation_id
+        voice_path = output_dir / "voice.wav"
+        video_path = output_dir / "portrait.mp4"
+
+        def _generate() -> None:
+            synthesize_voice(audio_path, clean_text, language, voice_path)
+            render_portrait_video(image_path, voice_path, video_path)
+
+        await asyncio.to_thread(_generate)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        await portrait.close()
+        await reference_audio.close()
+    return {
+        "id": generation_id,
+        "audio_url": f"/media/generated/{generation_id}/voice.wav",
+        "video_url": f"/media/generated/{generation_id}/portrait.mp4",
+        "engine": "XTTS-v2 + FFmpeg",
+        "lip_sync": False,
     }
 
 

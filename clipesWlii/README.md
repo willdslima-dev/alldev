@@ -13,6 +13,13 @@ Engenharia reversa completa e recriação enxuta da arquitetura de vídeo e IA d
 | **Enquadramento Vertical 9:16** | Detecção facial OpenCV (frontal + perfil) com ponderação área × confiança, rejeição de outliers e viés de terço superior, além do modo **Cinema Blur (16:9 íntegro)** |
 | **Legendas Animadas & Hook Title** | Renderização em passe único via `FFmpeg + libass` embutido com medição real de glifos TrueType (22 fontes `.ttf` inclusas) e 7 templates (**Hormozi**, **MrBeast**, **Supo Pop**, **TikTok**, **Neon Glow**, **Podcast**, **Minimal**) |
 | **Estúdio de Edição** | Re-render rápido ajustando início/fim, manchete inicial, template, fonte, tamanho, cor, altura `Y`, pan horizontal da câmera e correção individual de palavras |
+| **Clone Voz & Vídeo** | XTTS-v2 local clona a voz a partir de uma amostra; o modo de vídeo monta um retrato vertical com a fala e movimento suave |
+
+## Clone Voz & Vídeo
+
+Na aba **Clone Voz + Vídeo**, envie uma gravação de referência e escreva o texto. O modelo XTTS-v2 roda localmente e pode ser baixado no primeiro uso. Para criar um vídeo, envie também uma foto: a versão atual combina a imagem com a voz em um MP4 vertical, mas **não faz sincronização neural dos lábios**. Essa etapa exige um modelo de lip-sync separado e hardware mais potente; o modo atual foi feito para também funcionar em CPU, embora a geração de voz possa demorar.
+
+Use somente gravações e imagens próprias ou com autorização. As amostras são removidas depois da geração; os arquivos gerados ficam em `data/generated`.
 
 ## Como iniciar em 1 comando
 

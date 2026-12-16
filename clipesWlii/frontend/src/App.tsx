@@ -25,6 +25,7 @@ import {
   previewUrl,
 } from './api';
 import { SettingsModal } from './components/SettingsModal';
+import { CloneStudio } from './components/CloneStudio';
 import { TaskDetailView } from './components/TaskDetailView';
 import type {
   AppSettings,
@@ -49,6 +50,7 @@ export default function App() {
   const [backendOnline, setBackendOnline] = useState<boolean>(true);
   const [showSettings, setShowSettings] = useState(false);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [activePage, setActivePage] = useState<'clips' | 'clone'>('clips');
 
   // Composer state
   const [inputMode, setInputMode] = useState<'url' | 'upload'>('url');
@@ -207,6 +209,7 @@ export default function App() {
             type="button"
             onClick={() => {
               setSelectedTaskId(null);
+              setActivePage('clips');
               fetchTasks().then((r) => setTasks(r.tasks));
             }}
             className="flex items-center gap-2.5 text-left"
@@ -230,6 +233,36 @@ export default function App() {
           </button>
 
           <div className="flex items-center gap-3">
+            <nav className="flex items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-900 p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedTaskId(null);
+                  setActivePage('clips');
+                }}
+                className={`rounded-lg px-3 py-2 text-xs font-bold transition ${
+                  activePage === 'clips'
+                    ? 'bg-zinc-700 text-white'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                Cortes
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedTaskId(null);
+                  setActivePage('clone');
+                }}
+                className={`rounded-lg px-3 py-2 text-xs font-bold transition ${
+                  activePage === 'clone'
+                    ? 'bg-fuchsia-500/20 text-fuchsia-200'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                Clone Voz + Vídeo
+              </button>
+            </nav>
             <div className="hidden items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1 text-xs text-zinc-300 sm:flex">
               <CheckCircle2
                 className={`h-3.5 w-3.5 ${
@@ -267,6 +300,8 @@ export default function App() {
               fetchTasks().then((r) => setTasks(r.tasks));
             }}
           />
+        ) : activePage === 'clone' ? (
+          <CloneStudio backendOnline={backendOnline} />
         ) : (
           <div className="space-y-10">
             {/* Hero Composer */}
