@@ -31,7 +31,7 @@ export function getConfiguredApiBase(): string {
   if (saved) return saved.replace(/\/+$/, '');
   const host = window.location.hostname;
   if (host === 'localhost' || host === '127.0.0.1') {
-    return '';
+    return 'http://127.0.0.1:8000';
   }
   // Quando aberto pelo GitHub Pages (*.github.io), tenta conectar automaticamente ao motor local do Mac!
   return 'http://127.0.0.1:8000';
@@ -100,10 +100,7 @@ function normalizeTaskMediaUrls(task: TaskItem): TaskItem {
 
 export async function fetchHealth() {
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 2500);
-    const res = await fetch(resolveApiUrl('/api/health'), { signal: ctrl.signal });
-    clearTimeout(timer);
+    const res = await fetch(resolveApiUrl('/api/health'));
     const data = await checkJson<{
       status: string;
       app: string;

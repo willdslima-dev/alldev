@@ -31,13 +31,18 @@ def get_ffmpeg_exe() -> str:
 
     raw_exe = imageio_ffmpeg.get_ffmpeg_exe()
     _BIN_DIR.mkdir(parents=True, exist_ok=True)
-    symlink_path = _BIN_DIR / "ffmpeg"
+    symlink_path = _BIN_DIR / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
     try:
         if symlink_path.exists() or symlink_path.is_symlink():
             if symlink_path.resolve() != Path(raw_exe).resolve():
                 symlink_path.unlink()
         if not symlink_path.exists():
-            os.symlink(raw_exe, symlink_path)
+            try:
+                os.symlink(raw_exe, symlink_path)
+            except OSError:
+                if os.name != "nt":
+                    raise
+                os.link(raw_exe, symlink_path)
         _FFMPEG_CACHE = str(symlink_path)
     except OSError:
         _FFMPEG_CACHE = raw_exe

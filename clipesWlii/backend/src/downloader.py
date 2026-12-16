@@ -9,7 +9,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import yt_dlp
 
-from .ffmpeg_utils import get_ffmpeg_dir
+from .ffmpeg_utils import get_ffmpeg_exe
 
 
 def fetch_url_metadata(url: str) -> Dict[str, Any]:
@@ -20,7 +20,7 @@ def fetch_url_metadata(url: str) -> Dict[str, Any]:
         "skip_download": True,
         "noplaylist": True,
         "extract_flat": False,
-        "ffmpeg_location": get_ffmpeg_dir(),
+        "ffmpeg_location": get_ffmpeg_exe(),
     }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=False)
@@ -73,7 +73,7 @@ def download_video_from_url(
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
-        "ffmpeg_location": get_ffmpeg_dir(),
+        "ffmpeg_location": get_ffmpeg_exe(),
         "progress_hooks": [_hook],
         "retries": 3,
         "fragment_retries": 3,
