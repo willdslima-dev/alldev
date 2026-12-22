@@ -20,7 +20,6 @@ const LOCAL_MODEL_URL = new URL('models', location.href).href;
 // one big model is in memory at a time there (tts-worker.js, lowMemory; Whisper, requestTranscript)
 const LOW_MEMORY = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
   || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || !!navigator.userAgentData?.mobile;
-const MAX_TEXT_LEN = 2000;
 // OmniVoice's sampling defaults (num_step comes from the quality toggle)
 const GEN_PARAMS = { guidanceScale: 2.0, tShift: 0.1 };
 
@@ -45,7 +44,9 @@ const qualityRow = $('quality-row');
 const speedRow = $('speed-row');
 const speedEl = $('speed');
 const speedValue = $('speed-value');
-const charCount = $('char-count');
+const wordCount = $('word-count');
+const wordLimitSelect = $('word-limit');
+const wordLimitHelp = $('word-limit-help');
 const progressBar = $('progress-bar');
 const replayBtn = $('replay-btn');
 const downloadBtn = $('download-btn');
@@ -742,13 +743,34 @@ function buildInstruct() {
   return parts.length ? parts.join(', ') : null;
 }
 
-// ─── Char count ─────────────────────────────────────────────────────────────
+// ─── Word limit ─────────────────────────────────────────────────────────────
 
-textEl.addEventListener('input', () => {
-  const len = textEl.value.length;
-  charCount.textContent = len;
-  charCount.parentElement.classList.toggle('char-count-warn', len >= MAX_TEXT_LEN * 0.9);
-});
+function countWords(value) {
+  const text = value.replace(/\[pause(?:\s+\d+(?:[.,]\d+)?\s*(?:ms|s)?)?\]/gi, ' ').trim();
+  return text ? text.split(/\s+/u).length : 0;
+}
+
+function selectedWordLimit() {
+  return wordLimitSelect.value === 'max' ? null : Number(wordLimitSelect.value);
+}
+
+function exceedsWordLimit(value) {
+  const limit = selectedWordLimit();
+  return limit !== null && countWords(value) > limit;
+}
+
+function updateWordCount() {
+  const count = countWords(textEl.value);
+  const limit = selectedWordLimit();
+  const format = (value) => value.toLocaleString('pt-BR');
+  wordCount.textContent = format(count);
+  wordCount.parentElement.classList.toggle('char-count-warn', limit !== null && count >= limit * 0.9);
+  wordLimitHelp.classList.toggle('hidden', limit !== null);
+}
+
+textEl.addEventListener('input', updateWordCount);
+wordLimitSelect.addEventListener('change', updateWordCount);
+updateWordCount();
 
 // ─── Pause buttons: [pause], [pause 2s] at the cursor (or over the selection) ──
 
@@ -757,7 +779,10 @@ function insertTag(tag) {
   const start = textEl.selectionStart ?? textEl.value.length, end = textEl.selectionEnd ?? start;
   const before = textEl.value.slice(0, start), after = textEl.value.slice(end);
   const text = (before && !/\s$/.test(before) ? ' ' : '') + tag + (after && !/^\s/.test(after) ? ' ' : '');
-  if (before.length + text.length + after.length > MAX_TEXT_LEN) { toast('The text is at its maximum length.', { type: 'error' }); return; }
+  if (exceedsWordLimit(before + text + after)) {
+    toast(`The text exceeds the selected limit of ${selectedWordLimit().toLocaleString('en-US')} words.`, { type: 'error' });
+    return;
+  }
   textEl.focus();
   textEl.setRangeText(text, start, end, 'end');
   textEl.dispatchEvent(new Event('input'));
@@ -1880,8 +1905,10 @@ function lockVoiceControls(locked) {
 async function generate() {
   const text = textEl.value.trim();
   if (!text || !isReady || isGenerating) return;
-  if (text.length > MAX_TEXT_LEN) {
-    toast(`Text too long (max ${MAX_TEXT_LEN} characters)`, { type: 'error' });
+  const limit = selectedWordLimit();
+  const words = countWords(text);
+  if (limit !== null && words > limit) {
+    toast(`The text has ${words.toLocaleString('en-US')} words, above the selected limit of ${limit.toLocaleString('en-US')}. Reduce the text or choose a higher limit.`, { type: 'error' });
     return;
   }
 

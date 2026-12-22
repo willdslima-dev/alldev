@@ -4,6 +4,8 @@ Aplicação estática de texto para fala com clonagem de voz. O texto, as grava�
 
 O áudio incluído em `public/voz-referencia-padrao.mp3` é usado como voz padrão na primeira visita. Também é possível enviar ou gravar outra amostra. As vozes ficam salvas no armazenamento local do navegador.
 
+O campo de texto permite escolher um limite de 1.000, 2.000 ou 5.000 palavras. A opção **Máximo (dispositivo)** remove o limite fixo do app; o limite real depende da memória e da GPU disponíveis e textos muito longos podem falhar, especialmente em celulares e tablets.
+
 ## Executar localmente
 
 Requer Node.js 20 ou superior e um navegador com WebGPU (recomendado: Chrome ou Edge atual).
