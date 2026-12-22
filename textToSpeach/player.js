@@ -51,13 +51,13 @@ export function drawBarVisualizer(canvas, pcm, numBars, totalSamples) {
 
     // Green neon gradient per bar
     const grd = ctx.createLinearGradient(x, y, x, y + barH);
-    grd.addColorStop(0, `rgba(74, 222, 128, ${0.4 + intensity * 0.6})`);
-    grd.addColorStop(0.5, `rgba(34, 197, 94, ${0.6 + intensity * 0.4})`);
-    grd.addColorStop(1, `rgba(74, 222, 128, ${0.4 + intensity * 0.6})`);
+    grd.addColorStop(0, `rgba(245, 245, 245, ${0.4 + intensity * 0.6})`);
+    grd.addColorStop(0.5, `rgba(163, 163, 163, ${0.6 + intensity * 0.4})`);
+    grd.addColorStop(1, `rgba(245, 245, 245, ${0.4 + intensity * 0.6})`);
     ctx.fillStyle = grd;
 
     // Neon glow
-    ctx.shadowColor = `rgba(74, 222, 128, ${intensity * 0.8})`;
+    ctx.shadowColor = `rgba(245, 245, 245, ${intensity * 0.8})`;
     ctx.shadowBlur = intensity * 10;
 
     // Rounded rect

@@ -84,8 +84,8 @@
   }
   body > header h1::before {
     content: ''; width: 18px; height: 18px; border-radius: 50%; flex: none;
-    border: 2px solid #4ade80;
-    box-shadow: 0 0 8px rgba(74, 222, 128, 0.45), inset 0 0 0 3px #0f131a, inset 0 0 0 9px rgba(74, 222, 128, 0.5);
+    border: 2px solid #f5f5f5;
+    box-shadow: 0 0 8px rgba(245, 245, 245, 0.45), inset 0 0 0 3px #0f131a, inset 0 0 0 9px rgba(245, 245, 245, 0.5);
   }
   body > header h2, body > header p { display: none !important; }
   /* while something runs, the activity pill takes the brand's place */
@@ -131,8 +131,8 @@
     transition: background-color 0.2s ease;
   }
   .m-tab-icon svg { width: 22px; height: 22px; }
-  .mobile-tab.active-tab { color: #4ade80; }
-  .mobile-tab.active-tab .m-tab-icon { background: rgba(74, 222, 128, 0.14); }
+  .mobile-tab.active-tab { color: #f5f5f5; }
+  .mobile-tab.active-tab .m-tab-icon { background: rgba(245, 245, 245, 0.14); }
   .mobile-tab:active .m-tab-icon { background: rgba(255, 255, 255, 0.08); }
 
   /* The keyboard covers the bottom bars anyway; the tag toolbar docks there instead */
@@ -223,7 +223,7 @@
     field-sizing: content;
   }
   #text-input:focus-visible { outline: none !important; }
-  .text-card:focus-within { box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.55), 0 0 16px rgba(74, 222, 128, 0.25); }
+  .text-card:focus-within { box-shadow: 0 0 0 1px rgba(245, 245, 245, 0.55), 0 0 16px rgba(245, 245, 245, 0.25); }
   .text-card .text-right { font-size: 12px !important; margin-top: 6px !important; }
   #loading-actions .vl-btn { min-height: 44px; font-size: 15px; border-radius: 12px; }
 
@@ -263,7 +263,7 @@
   html.kb-text .m-kb-done {
     display: inline-flex; align-items: center; flex: none;
     min-height: 40px; padding: 0 16px 0 10px; border: 0; background: none;
-    color: #4ade80; font-size: 16px; font-weight: 600;
+    color: #f5f5f5; font-size: 16px; font-weight: 600;
   }
 
   /* Player */
@@ -293,7 +293,7 @@
   /* Voice picker: swipeable chips */
   #view-studio > .m-picker { padding-top: 0 !important; border-top: 0 !important; }
   #view-studio > .m-picker > div:first-child { margin-bottom: 8px !important; }
-  #manage-voices-link { padding: 10px 0 10px 16px; margin: -10px 0; font-size: 15px !important; color: #4ade80 !important; }
+  #manage-voices-link { padding: 10px 0 10px 16px; margin: -10px 0; font-size: 15px !important; color: #f5f5f5 !important; }
   #studio-voice-picker {
     flex-wrap: nowrap !important; gap: 8px !important;
     overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
@@ -327,7 +327,7 @@
   }
   .toggle-btn.active { box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35) !important; }
   #speed-row label { text-transform: none !important; letter-spacing: 0 !important; font-size: 15px !important; font-weight: 500 !important; color: #e5e7eb !important; }
-  #speed-value { font-size: 14px !important; color: #4ade80 !important; }
+  #speed-value { font-size: 14px !important; color: #f5f5f5 !important; }
   #speed-row > div:first-child { margin-bottom: 0 !important; }
   .speed-range {
     height: 32px; border-radius: 0;
@@ -349,7 +349,7 @@
     pointer-events: auto; height: 52px; padding: 0 16px !important;
     border-radius: 14px !important; font-size: 17px !important;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    box-shadow: 0 6px 20px rgba(74, 222, 128, 0.22);
+    box-shadow: 0 6px 20px rgba(245, 245, 245, 0.22);
   }
   #generate-btn:disabled { opacity: 1 !important; background: #222a35 !important; color: #5b6676 !important; box-shadow: none !important; }
   #generate-btn.btn-cancel { background: #2b1b20 !important; box-shadow: none; }
@@ -414,7 +414,7 @@
   .trim-handle::after { left: 16px; }
   .trim-handle::before {
     content: ''; position: absolute; left: 11px; top: 50%; width: 14px; height: 24px; margin-top: -12px;
-    border-radius: 7px; background: #4ade80; box-shadow: 0 0 8px rgba(74, 222, 128, 0.6);
+    border-radius: 7px; background: #f5f5f5; box-shadow: 0 0 8px rgba(245, 245, 245, 0.6);
   }
   #wiz-review-play { min-height: 44px; padding: 0 18px !important; font-size: 14px !important; }
   .asr-btn { min-height: 34px; max-width: 100%; padding: 0 12px; font-size: 13px; }
@@ -422,7 +422,7 @@
   div:has(> #wiz-asr-btn) { flex-wrap: wrap; }
   #wiz-trim-info, #wiz-transcript-hint { font-size: 12px !important; }
   #voice-wizard input:focus, #voice-wizard textarea:focus, .voice-name-input:focus {
-    border-color: rgba(74, 222, 128, 0.55) !important; box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.35) !important;
+    border-color: rgba(245, 245, 245, 0.55) !important; box-shadow: 0 0 0 1px rgba(245, 245, 245, 0.35) !important;
   }
   .wiz-actions {
     position: sticky; bottom: calc(-20px - var(--m-sab)); z-index: 5;

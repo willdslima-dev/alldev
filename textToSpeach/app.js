@@ -1181,9 +1181,9 @@ function onReady(backend) {
     badge.textContent = isGpu ? 'GPU' : 'CPU';
     badge.classList.remove('hidden');
     if (isGpu) {
-      badge.style.color = '#4ade80';
-      badge.style.borderColor = 'rgba(74,222,128,0.4)';
-      badge.style.background = 'rgba(74,222,128,0.1)';
+      badge.style.color = '#f5f5f5';
+      badge.style.borderColor = 'rgba(245,245,245,0.4)';
+      badge.style.background = 'rgba(245,245,245,0.1)';
     } else {
       badge.style.color = '#f59e0b';
       badge.style.borderColor = 'rgba(245,158,11,0.4)';
@@ -1777,7 +1777,7 @@ function renderLibrary() {
         <div style="font-size:11px;color:#64748b;">${metaParts.join(' &middot; ')}${partialChip}</div>
       </div>
       <div style="display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;">
-        <button data-action="replay" style="padding:6px 14px;border-radius:8px;background:#273c38;color:#4ade80;border:1px solid rgba(74,222,128,0.3);font-size:12px;font-weight:600;cursor:pointer;transition:all 0.15s;">&#9654; Play</button>
+        <button data-action="replay" style="padding:6px 14px;border-radius:8px;background:#262626;color:#f5f5f5;border:1px solid rgba(245,245,245,0.3);font-size:12px;font-weight:600;cursor:pointer;transition:all 0.15s;">&#9654; Play</button>
         <button data-action="download" style="padding:6px 14px;border-radius:8px;background:#1e293b;color:#9ca3af;border:1px solid #2d3748;font-size:12px;font-weight:600;cursor:pointer;transition:all 0.15s;">&#8595; MP3</button>
         <button data-action="use-text" style="padding:6px 14px;border-radius:8px;background:#1e293b;color:#9ca3af;border:1px solid #2d3748;font-size:12px;font-weight:600;cursor:pointer;transition:all 0.15s;" aria-label="Load this text into the Studio">Use text</button>
         <button data-action="delete" style="padding:6px 14px;border-radius:8px;background:rgba(239,68,68,0.08);color:#f87171;border:1px solid rgba(239,68,68,0.25);font-size:12px;font-weight:600;cursor:pointer;transition:all 0.15s;" aria-label="Delete this generation">Delete</button>
@@ -2510,7 +2510,7 @@ function updateTrimInfo() {
   if (!wizTrimInfo || !wiz.sel || !wiz.sourcePcm) return;
   const total = wiz.sourcePcm.length / 24000;
   const range = `${fmtClock(wiz.sel.start / 24000)} – ${fmtClock(wiz.sel.end / 24000)} of ${fmtClock(total)}`;
-  wizTrimInfo.textContent = `${range} · Drag the green handles or the window to choose the part to clone (${MIN_REF_S}–${MAX_REF_S} s)`;
+  wizTrimInfo.textContent = `${range} · Drag the white handles or the window to choose the part to clone (${MIN_REF_S}–${MAX_REF_S} s)`;
   updateTranscriptHint();
 }
 
@@ -3053,8 +3053,8 @@ function drawLiveBars(canvas, ring) {
     const x = i * totalBar;
     const y = (h - barH) / 2;
     const intensity = Math.min(1, rms * 5);
-    ctx.fillStyle = `rgba(74, 222, 128, ${0.35 + intensity * 0.65})`;
-    ctx.shadowColor = `rgba(74, 222, 128, ${intensity * 0.8})`;
+    ctx.fillStyle = `rgba(245, 245, 245, ${0.35 + intensity * 0.65})`;
+    ctx.shadowColor = `rgba(245, 245, 245, ${intensity * 0.8})`;
     ctx.shadowBlur = intensity * 10;
     ctx.fillRect(x, y, barWidth, barH);
   }
