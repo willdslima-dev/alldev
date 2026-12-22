@@ -4,18 +4,11 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "node server.mjs",
+    "dev": "vite --host 127.0.0.1",
     "build": "vite build",
-    "start": "NODE_ENV=production node server.mjs",
-    "setup:tts": "python3 -m venv .venv && .venv/bin/python -m pip install --upgrade pip && .venv/bin/python -m pip install -r requirements-local.txt"
+    "preview": "vite preview --host 127.0.0.1"
   },
-  "dependencies": {
-    "@vitejs/plugin-react": "^4.3.4",
-    "express": "^5.1.0",
-    "lucide-react": "^0.475.0",
-    "multer": "^2.5.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
+  "devDependencies": {
     "vite": "^6.2.0"
   }
 }
