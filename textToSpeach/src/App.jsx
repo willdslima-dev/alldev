@@ -6,75 +6,53 @@ import {
   CircleAlert,
   Download,
   FileAudio,
-  KeyRound,
   LoaderCircle,
   Mic2,
   Music2,
-  Plus,
   Settings2,
   ShieldCheck,
-  SlidersHorizontal,
   Sparkles,
   Upload,
   Volume2,
   X,
 } from "lucide-react";
+import defaultVoiceAudioUrl from "../ElevenLabs_2026-12-22T19_17_09_André - Natural excitement_pvc_s50_sim75_v4.mp3";
 
-const MODELS = [
-  { id: "eleven_multilingual_v2", name: "Eleven Multilingual v2", detail: "Mais natural" },
-  { id: "eleven_turbo_v2_5", name: "Eleven Turbo v2.5", detail: "Mais rápido" },
-  { id: "eleven_flash_v2_5", name: "Eleven Flash v2.5", detail: "Baixa latência" },
-];
-
-const INITIAL_SETTINGS = {
-  stability: 0.5,
-  similarity_boost: 0.75,
-  style: 0,
-  use_speaker_boost: true,
-};
-
-function getSavedVoice() {
-  try {
-    const savedVoice = localStorage.getItem("voz-studio.voice");
-    return savedVoice ? JSON.parse(savedVoice) : null;
-  } catch {
-    return null;
-  }
-}
+const DEFAULT_VOICE_AUDIO_NAME =
+  "ElevenLabs_2026-12-22T19_17_09_André - Natural excitement_pvc_s50_sim75_v4.mp3";
 
 async function readError(response) {
   try {
     const body = await response.json();
-    const detail = body.detail;
-    if (typeof detail === "string") return detail;
-    if (detail?.message) return detail.message;
-    if (body.message) return body.message;
+    if (typeof body.detail === "string") return body.detail;
+    if (body.detail?.message) return body.detail.message;
   } catch {
-    return "Não foi possível concluir a solicitação.";
+    return "Não foi possível concluir a geração local.";
   }
-  return "Não foi possível concluir a solicitação.";
+  return "Não foi possível concluir a geração local.";
 }
 
 function App() {
   const [text, setText] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [selectedVoice, setSelectedVoice] = useState(getSavedVoice);
-  const [voices, setVoices] = useState([]);
-  const [modelId, setModelId] = useState(MODELS[0].id);
-  const [settings, setSettings] = useState(INITIAL_SETTINGS);
+  const [referenceFile, setReferenceFile] = useState(null);
+  const [referencePreviewUrl, setReferencePreviewUrl] = useState("");
+  const [speed, setSpeed] = useState(1);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [loadingVoices, setLoadingVoices] = useState(false);
   const [generating, setGenerating] = useState(false);
-  const [cloning, setCloning] = useState(false);
   const [audioUrl, setAudioUrl] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [cloneName, setCloneName] = useState("");
-  const [sampleFile, setSampleFile] = useState(null);
-  const [hasConsent, setHasConsent] = useState(false);
-  const [manualVoiceId, setManualVoiceId] = useState("");
-  const [manualVoiceName, setManualVoiceName] = useState("");
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    if (!referenceFile) {
+      setReferencePreviewUrl("");
+      return undefined;
+    }
+    const previewUrl = URL.createObjectURL(referenceFile);
+    setReferencePreviewUrl(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [referenceFile]);
 
   useEffect(() => {
     return () => {
@@ -82,104 +60,10 @@ function App() {
     };
   }, [audioUrl]);
 
-  function chooseVoice(voice) {
-    setSelectedVoice(voice);
-    localStorage.setItem("voz-studio.voice", JSON.stringify(voice));
-    setNotice(`Voz “${voice.name}” selecionada.`);
-    setError("");
-  }
-
-  async function loadVoices() {
-    if (!apiKey.trim()) {
-      setError("Adicione sua chave de API antes de carregar as vozes.");
-      return;
-    }
-
-    setLoadingVoices(true);
-    setError("");
-    setNotice("");
-    try {
-      const response = await fetch("/api/voices", {
-        headers: { "xi-api-key": apiKey.trim() },
-      });
-      if (!response.ok) throw new Error(await readError(response));
-      const data = await response.json();
-      setVoices(data.voices ?? []);
-      setNotice(`${data.voices?.length ?? 0} vozes carregadas da sua conta.`);
-    } catch (requestError) {
-      setError(requestError.message || "Não foi possível carregar suas vozes.");
-    } finally {
-      setLoadingVoices(false);
-    }
-  }
-
-  async function createVoiceClone(event) {
-    event.preventDefault();
-    if (!apiKey.trim()) {
-      setError("Informe sua chave de API para criar uma voz.");
-      return;
-    }
-    if (!sampleFile || !cloneName.trim() || !hasConsent) {
-      setError("Preencha o nome, escolha um áudio e confirme que pode usar essa voz.");
-      return;
-    }
-
-    setCloning(true);
-    setError("");
-    setNotice("");
-    try {
-      const formData = new FormData();
-      formData.append("name", cloneName.trim());
-      formData.append("files", sampleFile);
-      const response = await fetch("/api/voices/clone", {
-        method: "POST",
-        headers: { "xi-api-key": apiKey.trim() },
-        body: formData,
-      });
-      if (!response.ok) throw new Error(await readError(response));
-      const data = await response.json();
-      if (!data.voice_id) throw new Error("A API não retornou o identificador da voz.");
-
-      const voice = { voice_id: data.voice_id, name: cloneName.trim() };
-      chooseVoice(voice);
-      setVoices((currentVoices) => [voice, ...currentVoices]);
-      setCloneName("");
-      setSampleFile(null);
-      setHasConsent(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      setNotice("Voz criada e selecionada. Você já pode gerar seu áudio.");
-    } catch (requestError) {
-      setError(requestError.message || "Não foi possível criar a voz.");
-    } finally {
-      setCloning(false);
-    }
-  }
-
-  function saveManualVoice(event) {
-    event.preventDefault();
-    if (!manualVoiceId.trim()) {
-      setError("Informe o Voice ID da voz que deseja usar.");
-      return;
-    }
-    chooseVoice({
-      voice_id: manualVoiceId.trim(),
-      name: manualVoiceName.trim() || "Minha voz",
-    });
-    setManualVoiceId("");
-    setManualVoiceName("");
-  }
+  const referenceUrl = referencePreviewUrl || defaultVoiceAudioUrl;
+  const referenceName = referenceFile?.name || DEFAULT_VOICE_AUDIO_NAME;
 
   async function generateAudio() {
-    if (!apiKey.trim()) {
-      setError("Configure sua chave de API antes de gerar o áudio.");
-      setSettingsOpen(true);
-      return;
-    }
-    if (!selectedVoice?.voice_id) {
-      setError("Selecione uma voz ou crie um clone para continuar.");
-      setSettingsOpen(true);
-      return;
-    }
     if (!text.trim()) {
       setError("Escreva ou cole o texto que deseja narrar.");
       return;
@@ -189,33 +73,52 @@ function App() {
     setError("");
     setNotice("");
     try {
-      const response = await fetch(
-        `/api/speech/${encodeURIComponent(selectedVoice.voice_id)}`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "xi-api-key": apiKey.trim(),
-          },
-          body: JSON.stringify({
-            text: text.trim(),
-            model_id: modelId,
-            voice_settings: settings,
-          }),
-        },
-      );
+      const formData = new FormData();
+      formData.append("text", text.trim());
+      formData.append("speed", String(speed));
+      if (referenceFile) formData.append("reference_audio", referenceFile);
+
+      const response = await fetch("/api/speech", {
+        method: "POST",
+        body: formData,
+      });
       if (!response.ok) throw new Error(await readError(response));
       const newAudioUrl = URL.createObjectURL(await response.blob());
       setAudioUrl(newAudioUrl);
-      setNotice("Áudio pronto para ouvir e baixar.");
+      setNotice("Áudio gerado localmente. Você já pode ouvir e baixar.");
     } catch (requestError) {
-      setError(requestError.message || "Não foi possível gerar o áudio.");
+      setError(requestError.message || "Não foi possível gerar o áudio local.");
     } finally {
       setGenerating(false);
     }
   }
 
-  const selectedModel = MODELS.find((model) => model.id === modelId) ?? MODELS[0];
+  function chooseReferenceFile(event) {
+    const file = event.target.files?.[0] ?? null;
+    if (!file) return;
+    if (!/\.(mp3|wav|flac)$/i.test(file.name)) {
+      setError("Escolha um arquivo de áudio MP3, WAV ou FLAC.");
+      event.target.value = "";
+      return;
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      setError("O áudio de referência não pode ultrapassar 25 MB.");
+      event.target.value = "";
+      return;
+    }
+    setReferenceFile(file);
+    setAudioUrl("");
+    setError("");
+    setNotice("Áudio de referência atualizado.");
+  }
+
+  function useDefaultReference() {
+    setReferenceFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    setAudioUrl("");
+    setError("");
+    setNotice("Áudio padrão da voz selecionado.");
+  }
 
   return (
     <div className="app-shell">
@@ -227,7 +130,7 @@ function App() {
 
         <div className="workspace-switcher">
           <span className="workspace-avatar">V</span>
-          <span className="workspace-copy"><strong>Meu estúdio</strong><small>Plano pessoal</small></span>
+          <span className="workspace-copy"><strong>Meu estúdio</strong><small>Processamento local</small></span>
           <ChevronDown size={15} />
         </div>
 
@@ -239,42 +142,35 @@ function App() {
         </button>
         <button className="nav-item" type="button" onClick={() => setSettingsOpen(true)}>
           <Mic2 size={17} />
-          <span>Minhas vozes</span>
-          <span className="nav-count">{voices.length || (selectedVoice ? 1 : 0)}</span>
+          <span>Áudio de referência</span>
+          <span className="nav-count">1</span>
         </button>
 
         <div className="sidebar-voices">
           <div className="sidebar-voices-heading">
-            <span>SUAS VOZES</span>
-            <button type="button" aria-label="Adicionar voz" onClick={() => setSettingsOpen(true)}>
-              <Plus size={15} />
+            <span>SUA VOZ</span>
+            <button type="button" aria-label="Trocar áudio de referência" onClick={() => setSettingsOpen(true)}>
+              <Settings2 size={15} />
             </button>
           </div>
-          {selectedVoice ? (
-            <button className="voice-list-item" type="button" onClick={() => setSettingsOpen(true)}>
-              <span className="voice-avatar"><Volume2 size={15} /></span>
-              <span className="voice-list-copy"><strong>{selectedVoice.name}</strong><small>Voz selecionada</small></span>
-              <span className="voice-dot" />
-            </button>
-          ) : (
-            <button className="add-voice-hint" type="button" onClick={() => setSettingsOpen(true)}>
-              <span className="add-voice-icon"><Plus size={15} /></span>
-              <span>Adicione ou clone uma voz</span>
-            </button>
-          )}
+          <button className="voice-list-item" type="button" onClick={() => setSettingsOpen(true)}>
+            <span className="voice-avatar"><Volume2 size={15} /></span>
+            <span className="voice-list-copy"><strong>{referenceFile ? "Áudio personalizado" : "Voz padrão"}</strong><small>Referência local</small></span>
+            <span className="voice-dot" />
+          </button>
         </div>
 
         <div className="sidebar-bottom">
           <div className="credits-card">
-            <div className="credits-top"><Sparkles size={15} /><span>Seu estúdio</span></div>
-            <p>Use sua voz para criar narrações com qualidade profissional.</p>
-            <button type="button" onClick={() => setSettingsOpen(true)}>Configurar voz <span>→</span></button>
+            <div className="credits-top"><Sparkles size={15} /><span>Motor local</span></div>
+            <p>Seu áudio de referência é usado direto no seu Mac, sem enviar para uma API.</p>
+            <button type="button" onClick={() => setSettingsOpen(true)}>Trocar áudio <span>→</span></button>
           </div>
-          <button className="profile-row" type="button" onClick={() => setSettingsOpen(true)}>
+          <div className="profile-row">
             <span className="profile-avatar">W</span>
-            <span><strong>Workspace pessoal</strong><small>{apiKey ? "API conectada nesta sessão" : "Conecte sua conta"}</small></span>
-            <Settings2 size={16} />
-          </button>
+            <span><strong>Execução no Mac</strong><small>Sem chave de API</small></span>
+            <ShieldCheck size={16} />
+          </div>
         </div>
       </aside>
 
@@ -282,26 +178,23 @@ function App() {
         <header className="topbar">
           <div className="breadcrumbs"><span>Estúdio</span><span className="crumb-separator">/</span><strong>Text to Speech</strong></div>
           <div className="topbar-actions">
-            <span className={`connection-pill ${apiKey ? "connected" : ""}`}>
-              <span className="connection-dot" />
-              {apiKey ? "Conectado" : "Não conectado"}
-            </span>
-            <button className="icon-button" type="button" aria-label="Configurações" onClick={() => setSettingsOpen(true)}>
+            <span className="connection-pill connected"><span className="connection-dot" />Local · sem API</span>
+            <button className="icon-button" type="button" aria-label="Áudio de referência" onClick={() => setSettingsOpen(true)}>
               <Settings2 size={18} />
             </button>
-            <button className="profile-avatar top-avatar" type="button" onClick={() => setSettingsOpen(true)} aria-label="Configurar conta">W</button>
+            <button className="profile-avatar top-avatar" type="button" onClick={() => setSettingsOpen(true)} aria-label="Trocar áudio de referência">W</button>
           </div>
         </header>
 
         <div className="page-content">
           <section className="page-heading">
             <div>
-              <div className="eyebrow"><span className="eyebrow-line" /> VOZES QUE CONTAM HISTÓRIAS</div>
+              <div className="eyebrow"><span className="eyebrow-line" /> SUA VOZ, PROCESSADA LOCALMENTE</div>
               <h1>Text to Speech</h1>
-              <p>Transforme suas palavras em uma narração natural, pronta para seus vídeos.</p>
+              <p>Transforme seu roteiro em uma narração usando o áudio de referência no seu Mac.</p>
             </div>
             <button className="secondary-button help-button" type="button" onClick={() => setSettingsOpen(true)}>
-              <KeyRound size={15} /> Configurar acesso
+              <Music2 size={15} /> Áudio de referência
             </button>
           </section>
 
@@ -333,32 +226,37 @@ function App() {
                 </div>
               </div>
 
-              {audioUrl && (
-                <div className="generated-audio">
+              <div className={`generated-audio ${audioUrl ? "" : "sample-preview"}`}>
+                {audioUrl ? (
                   <div className="generated-heading">
                     <div className="generated-icon"><AudioLines size={17} /></div>
-                    <div><strong>Sua narração está pronta</strong><span>{selectedVoice?.name} · MP3</span></div>
-                    <a className="download-button" href={audioUrl} download="voz-studio-narracao.mp3">
+                    <div><strong>Sua narração está pronta</strong><span>Qwen3-TTS local · WAV</span></div>
+                    <a className="download-button" href={audioUrl} download="voz-studio-narracao.wav">
                       <Download size={16} /> Baixar áudio
                     </a>
                   </div>
-                  <audio controls src={audioUrl}>Seu navegador não suporta reprodução de áudio.</audio>
-                </div>
-              )}
+                ) : (
+                  <div className="generated-heading">
+                    <div className="generated-icon"><AudioLines size={17} /></div>
+                    <div><strong>{referenceFile ? "Sua amostra de voz" : "Amostra da voz padrão"}</strong><span>Ouça o áudio de referência</span></div>
+                    <a className="download-button" href={referenceUrl} download={referenceName}>
+                      <Download size={16} /> Baixar amostra
+                    </a>
+                  </div>
+                )}
+                <audio controls preload="none" src={audioUrl || referenceUrl}>
+                  Seu navegador não suporta reprodução de áudio.
+                </audio>
+              </div>
 
               <div className="editor-actions">
                 <div className="editor-action-note">
                   <ShieldCheck size={16} />
-                  <span>Seu texto é enviado à ElevenLabs para gerar o áudio.</span>
+                  <span>Texto e referência são processados localmente no Mac.</span>
                 </div>
-                <button
-                  className="generate-button"
-                  type="button"
-                  onClick={generateAudio}
-                  disabled={generating}
-                >
+                <button className="generate-button" type="button" onClick={generateAudio} disabled={generating}>
                   {generating ? <LoaderCircle className="spin" size={18} /> : <Sparkles size={17} />}
-                  {generating ? "Gerando narração..." : "Gerar áudio"}
+                  {generating ? "Carregando modelo e gerando..." : "Gerar áudio"}
                   {!generating && <span className="button-arrow">→</span>}
                 </button>
               </div>
@@ -367,80 +265,47 @@ function App() {
             <aside className="settings-column">
               <section className="control-card voice-control-card">
                 <div className="control-card-heading">
-                  <div><span className="control-label">SUA VOZ</span><h2>Voz escolhida</h2></div>
-                  <button className="small-icon-button" type="button" aria-label="Configurar voz" onClick={() => setSettingsOpen(true)}><Settings2 size={16} /></button>
+                  <div><span className="control-label">SUA VOZ</span><h2>Áudio de referência</h2></div>
+                  <button className="small-icon-button" type="button" aria-label="Trocar áudio" onClick={() => setSettingsOpen(true)}><Settings2 size={16} /></button>
                 </div>
-                {selectedVoice ? (
-                  <button className="selected-voice" type="button" onClick={() => setSettingsOpen(true)}>
-                    <span className="selected-voice-icon"><AudioLines size={20} /></span>
-                    <span className="selected-voice-copy"><strong>{selectedVoice.name}</strong><small>Voz pronta para narrar</small></span>
-                    <ChevronDown size={16} />
-                  </button>
-                ) : (
-                  <button className="empty-voice" type="button" onClick={() => setSettingsOpen(true)}>
-                    <span className="empty-voice-icon"><Mic2 size={18} /></span>
-                    <span><strong>Escolha uma voz</strong><small>Conecte sua conta para começar</small></span>
-                    <span className="empty-voice-plus"><Plus size={16} /></span>
-                  </button>
-                )}
+                <button className="selected-voice" type="button" onClick={() => setSettingsOpen(true)}>
+                  <span className="selected-voice-icon"><AudioLines size={20} /></span>
+                  <span className="selected-voice-copy"><strong>{referenceFile ? "Áudio personalizado" : "Voz padrão"}</strong><small>{referenceFile ? referenceFile.name : "Incluída no projeto"}</small></span>
+                  <ChevronDown size={16} />
+                </button>
                 <button className="voice-library-link" type="button" onClick={() => setSettingsOpen(true)}>
-                  <Plus size={14} /> Gerenciar vozes
+                  <Music2 size={14} /> Trocar áudio de referência
                 </button>
               </section>
 
               <section className="control-card model-card">
                 <div className="control-card-heading">
-                  <div><span className="control-label">MODELO</span><h2>Qualidade de voz</h2></div>
-                  <SlidersHorizontal size={16} className="muted-icon" />
+                  <div><span className="control-label">MODELO LOCAL</span><h2>Qwen3-TTS · 0,6B Base</h2></div>
+                  <AudioLines size={16} className="muted-icon" />
                 </div>
-                <label className="select-label" htmlFor="model-select">Modelo de síntese</label>
-                <div className="select-wrap">
-                  <select id="model-select" value={modelId} onChange={(event) => setModelId(event.target.value)}>
-                    {MODELS.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
-                  </select>
-                  <ChevronDown size={15} />
-                </div>
-                <div className="model-note"><span className="model-status" />{selectedModel.detail} · Português</div>
+                <div className="local-model-badge"><span className="model-status" />Clonagem de voz · Português</div>
+                <p className="model-description">O modelo e o transcritor são baixados automaticamente na primeira geração.</p>
               </section>
 
               <section className="control-card tuning-card">
                 <div className="control-card-heading">
-                  <div><span className="control-label">AJUSTES</span><h2>Como deve soar?</h2></div>
+                  <div><span className="control-label">AJUSTES</span><h2>Velocidade da fala</h2></div>
                   <Volume2 size={17} className="muted-icon" />
                 </div>
                 <SliderControl
-                  label="Estabilidade"
-                  description="Mais expressiva"
-                  value={settings.stability}
-                  onChange={(value) => setSettings((current) => ({ ...current, stability: value }))}
+                  label="Ritmo"
+                  value={speed}
+                  min={0.75}
+                  max={1.25}
+                  step={0.05}
+                  onChange={setSpeed}
                 />
-                <SliderControl
-                  label="Semelhança"
-                  description="Mais fiel à voz"
-                  value={settings.similarity_boost}
-                  onChange={(value) => setSettings((current) => ({ ...current, similarity_boost: value }))}
-                />
-                <SliderControl
-                  label="Estilo"
-                  description="Mais natural"
-                  value={settings.style}
-                  onChange={(value) => setSettings((current) => ({ ...current, style: value }))}
-                />
-                <label className="boost-toggle">
-                  <span><strong>Realce de voz</strong><small>Preserva a presença da voz</small></span>
-                  <input
-                    type="checkbox"
-                    checked={settings.use_speaker_boost}
-                    onChange={(event) => setSettings((current) => ({ ...current, use_speaker_boost: event.target.checked }))}
-                  />
-                  <span className="toggle-track" />
-                </label>
               </section>
 
-              <div className="privacy-note"><ShieldCheck size={15} /><span>A chave da API fica apenas nesta sessão e não é salva no projeto.</span></div>
+              <div className="privacy-note"><ShieldCheck size={15} /><span>Depois de baixar os modelos, texto e áudio permanecem no computador.</span></div>
             </aside>
           </div>
-          <footer className="page-footer"><span>Feito para dar voz às suas ideias.</span><span>Voz Studio <span className="footer-dot">·</span> powered by ElevenLabs API</span></footer>
+          <footer className="page-footer"><span>Feito para dar voz às suas ideias.</span><span>Voz Studio <span className="footer-dot">·</span> Qwen3-TTS local</span></footer>
         </div>
       </main>
 
@@ -450,78 +315,24 @@ function App() {
         }}>
           <section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
             <header className="modal-header">
-              <div><span className="modal-icon"><Mic2 size={18} /></span><div><h2 id="settings-title">Configure sua voz</h2><p>Conecte sua conta ou adicione um Voice ID.</p></div></div>
+              <div><span className="modal-icon"><Mic2 size={18} /></span><div><h2 id="settings-title">Áudio de referência</h2><p>Escolha qual gravação o modelo vai imitar.</p></div></div>
               <button className="icon-button" type="button" onClick={() => setSettingsOpen(false)} aria-label="Fechar"><X size={18} /></button>
             </header>
             <div className="modal-body">
               {error && <div className="feedback feedback-error modal-feedback" role="alert"><CircleAlert size={16} /><span>{error}</span><button type="button" onClick={() => setError("")} aria-label="Fechar"><X size={14} /></button></div>}
               {notice && !error && <div className="feedback feedback-success modal-feedback" role="status"><Check size={16} /><span>{notice}</span><button type="button" onClick={() => setNotice("")} aria-label="Fechar"><X size={14} /></button></div>}
-              <label className="field-label" htmlFor="api-key">Chave de API da ElevenLabs</label>
-              <div className="api-key-row">
-                <KeyRound size={16} />
-                <input
-                  id="api-key"
-                  type="password"
-                  autoComplete="off"
-                  placeholder="Cole sua chave de API"
-                  value={apiKey}
-                  onChange={(event) => setApiKey(event.target.value)}
-                />
-                <span className={apiKey ? "key-state ready" : "key-state"}>{apiKey ? "Pronta" : "Necessária"}</span>
+              <label className={`upload-zone ${referenceFile ? "has-file" : ""}`}>
+                <input ref={fileInputRef} type="file" accept=".mp3,.wav,.flac,audio/mpeg,audio/wav,audio/flac" onChange={chooseReferenceFile} />
+                {referenceFile ? <FileAudio size={19} /> : <AudioLines size={19} />}
+                <span><strong>{referenceFile ? referenceFile.name : "Áudio padrão da voz selecionado"}</strong><small>{referenceFile ? `${(referenceFile.size / 1024 / 1024).toFixed(1)} MB · MP3, WAV ou FLAC` : "Será usado automaticamente enquanto nenhum outro áudio for escolhido"}</small></span>
+                {!referenceFile && <Upload size={17} />}
+              </label>
+              {referenceFile && <button className="use-default-button" type="button" onClick={useDefaultReference}>Voltar ao áudio padrão</button>}
+              <div className="reference-audio-preview">
+                <span className="field-label">Prévia do áudio selecionado</span>
+                <audio controls preload="none" src={referenceUrl}>Seu navegador não suporta reprodução de áudio.</audio>
               </div>
-              <p className="field-help">A chave é mantida somente na memória desta aba. <a href="https://elevenlabs.io/app/settings/api-keys" target="_blank" rel="noreferrer">Onde encontro minha chave? ↗</a></p>
-              <button className="load-voices-button" type="button" onClick={loadVoices} disabled={loadingVoices || !apiKey.trim()}>
-                {loadingVoices ? <LoaderCircle className="spin" size={16} /> : <AudioLines size={16} />}
-                {loadingVoices ? "Carregando vozes..." : "Carregar vozes da minha conta"}
-              </button>
-
-              {voices.length > 0 && (
-                <div className="voice-picker">
-                  <label className="field-label" htmlFor="voice-select">Vozes da sua conta</label>
-                  <div className="select-wrap">
-                    <select
-                      id="voice-select"
-                      value={selectedVoice?.voice_id ?? ""}
-                      onChange={(event) => {
-                        const voice = voices.find((item) => item.voice_id === event.target.value);
-                        if (voice) chooseVoice(voice);
-                      }}
-                    >
-                      <option value="" disabled>Selecione uma voz</option>
-                      {voices.map((voice) => <option key={voice.voice_id} value={voice.voice_id}>{voice.name}</option>)}
-                    </select>
-                    <ChevronDown size={15} />
-                  </div>
-                </div>
-              )}
-
-              <div className="modal-divider"><span>OU USE UMA VOZ QUE JÁ TEM</span></div>
-              <form className="manual-voice-form" onSubmit={saveManualVoice}>
-                <div className="manual-fields">
-                  <label className="field-label">Voice ID<input value={manualVoiceId} onChange={(event) => setManualVoiceId(event.target.value)} placeholder="Ex.: 21m00Tcm4TlvDq8ikWAM" /></label>
-                  <label className="field-label">Nome para exibição<input value={manualVoiceName} onChange={(event) => setManualVoiceName(event.target.value)} placeholder="Minha voz" /></label>
-                </div>
-                <button className="outline-button full-button" type="submit"><Check size={15} /> Usar este Voice ID</button>
-              </form>
-
-              <div className="modal-divider"><span>OU CRIE UM CLONE DE VOZ</span></div>
-              <form className="clone-form" onSubmit={createVoiceClone}>
-                <label className="field-label">Nome da voz<input value={cloneName} onChange={(event) => setCloneName(event.target.value)} placeholder="Ex.: Voz dos meus vídeos" /></label>
-                <label className={`upload-zone ${sampleFile ? "has-file" : ""}`}>
-                  <input ref={fileInputRef} type="file" accept="audio/*" onChange={(event) => setSampleFile(event.target.files?.[0] ?? null)} />
-                  {sampleFile ? <FileAudio size={19} /> : <Upload size={19} />}
-                  <span><strong>{sampleFile ? sampleFile.name : "Escolha o áudio de referência"}</strong><small>{sampleFile ? `${(sampleFile.size / 1024 / 1024).toFixed(1)} MB · Clique para trocar` : "MP3, WAV ou outro formato de áudio · até 25 MB"}</small></span>
-                </label>
-                <label className="consent-row">
-                  <input type="checkbox" checked={hasConsent} onChange={(event) => setHasConsent(event.target.checked)} />
-                  <span>Confirmo que tenho direito e consentimento para criar uma réplica desta voz.</span>
-                </label>
-                <button className="clone-button" type="submit" disabled={cloning}>
-                  {cloning ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />}
-                  {cloning ? "Criando sua voz..." : "Criar voz a partir do áudio"}
-                </button>
-              </form>
-              <div className="modal-security"><ShieldCheck size={15} /><span>O áudio é enviado à sua conta ElevenLabs para criar uma voz instantânea. Uso sujeito aos limites e custos da sua conta.</span></div>
+              <div className="modal-security"><ShieldCheck size={15} /><span>A amostra não é enviada a uma API. Na primeira geração, os modelos são baixados; depois, a síntese e a transcrição são executadas localmente. Use somente uma voz que você tem permissão para reproduzir.</span></div>
             </div>
           </section>
         </div>
@@ -530,19 +341,19 @@ function App() {
   );
 }
 
-function SliderControl({ label, description, value, onChange }) {
+function SliderControl({ label, value, min, max, step, onChange }) {
   return (
     <label className="slider-control">
-      <span className="slider-label-row"><strong>{label}</strong><span>{Math.round(value * 100)}%</span></span>
+      <span className="slider-label-row"><strong>{label}</strong><span>{value.toFixed(2).replace(".", ",")}×</span></span>
       <input
         type="range"
-        min="0"
-        max="1"
-        step="0.01"
+        min={min}
+        max={max}
+        step={step}
         value={value}
         onChange={(event) => onChange(Number(event.target.value))}
       />
-      <span className="slider-description">{description}</span>
+      <span className="slider-description">Mais lento <span className="speed-divider">·</span> Mais rápido</span>
     </label>
   );
 }
