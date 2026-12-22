@@ -597,7 +597,7 @@
               <button id="load-retry" type="button" class="vl-btn vl-btn-confirm hidden"></button>
             </div>
           </div>
-          <textarea id="text-input" maxlength="2000" aria-label="Texto para narrar" title="Enter para gerar &middot; Shift+Enter para pular linha" class="w-full flex-1 bg-transparent border-none text-gray-300 focus:ring-0 resize-none text-base leading-relaxed placeholder-omni-text-muted/50 outline-none" placeholder="Digite ou cole aqui o texto da sua narração." disabled></textarea>
+          <textarea id="text-input" aria-label="Texto para narrar" title="Enter para gerar &middot; Shift+Enter para pular linha" class="w-full flex-1 bg-transparent border-none text-gray-300 focus:ring-0 resize-none text-base leading-relaxed placeholder-omni-text-muted/50 outline-none" placeholder="Digite ou cole aqui o texto da sua narração." disabled></textarea>
           <!-- Inserted at the cursor: [pause …] is split out by the app (text-chunker.js) -->
           <div id="tag-bar" class="vl-tag-bar" role="toolbar" aria-label="Inserir no cursor">
             <!-- display:contents on desktop; the swipeable chip row on phones (mobile.css) -->
@@ -606,7 +606,19 @@
             <button type="button" class="vl-tag" data-tag="[pause 2s]" title="Pausa de 2 s">Pausa 2 s</button>
             </div>
           </div>
-          <div class="text-right text-omni-text-muted text-xs mt-2"><span id="char-count">0</span> / 2000</div>
+          <div class="mt-2 flex items-center justify-end gap-1 text-xs text-omni-text-muted">
+            <span id="word-count">0</span>
+            <span>/</span>
+            <label for="word-limit" class="sr-only">Limite de palavras</label>
+            <select id="word-limit" class="bg-omni-bg border border-omni-border rounded-lg px-2 py-1 text-xs text-gray-300 outline-none focus:border-omni-neon/50" aria-label="Limite de palavras">
+              <option value="1000">1.000</option>
+              <option value="2000">2.000</option>
+              <option value="5000">5.000</option>
+              <option value="max">Máximo</option>
+            </select>
+            <span>palavras</span>
+          </div>
+          <p id="word-limit-help" class="hidden mt-1 text-left text-[10px] text-omni-text-muted">Sem limite fixo no app; a memória e a GPU do dispositivo ainda podem limitar ou interromper a geração.</p>
         </div>
       </div>
 
@@ -1112,7 +1124,7 @@
             <span class="text-[10px] text-omni-text-muted/40">Jul 2, 2026</span>
           </div>
           <ul class="text-[11px] text-omni-text-muted/60 leading-relaxed pl-3" style="list-style: disc outside;">
-            <li>Streamed generation: long texts (up to 2000 characters) start playing within seconds</li>
+            <li>Streamed generation: long texts are split into chunks for playback</li>
             <li>New Voices tab: guided recording wizard with live level meter and auto-filled transcripts</li>
             <li>Voices are analyzed once and cached, so cloned generation starts much faster</li>
             <li>Click-to-seek player with playhead and elapsed time</li>
@@ -1311,7 +1323,7 @@
   lame.onload = () => {
     const s = document.createElement('script');
     s.type = 'module';
-    s.src = 'app.js?v=15';
+    s.src = 'app.js?v=16';
     document.body.appendChild(s);
   };
   lame.onerror = () => {
